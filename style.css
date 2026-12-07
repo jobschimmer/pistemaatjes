@@ -162,3 +162,10 @@ button.item { border-width: 2px; }
 .item small { display: block; white-space: normal; }
 .item .right { font-size: 19px; }
 .item .right small { font-weight: 600; }
+
+#map { background: #f1f5f9; }
+.lbl { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-weight: 700; pointer-events: none; }
+.lbl.nr { color: #fff; font-size: 12px; min-width: 22px; height: 22px; line-height: 19px; border-radius: 11px; padding: 0 5px; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.lbl.hut { transform: translate(-50%, 9px); font-size: 12px; color: #4b1f86; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.lbl.dorp { font-size: 15px; color: #40566b; letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.btn:disabled { opacity: .6; }
