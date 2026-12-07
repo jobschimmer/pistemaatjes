@@ -411,7 +411,8 @@ function initMap() {
   map.attributionControl.setPrefix(false);
   // Twee achtergronden: een strakke pistekaart zonder tegels (werkt altijd, ook zonder bereik) en een bergkaart met reliëf.
   const TOPO = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
-  const piste = L.layerGroup(VILLAGES.map(v => L.marker([v[1], v[2]], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl dorp">${v[0]}</span>` }) })));
+  const relief = L.imageOverlay('data/relief.png', [[46.929869, 9.889755], [47.105186, 10.090256]], { pane: 'tilePane', className: 'relief', interactive: false });
+  const piste = L.layerGroup([relief, ...VILLAGES.map(v => L.marker([v[1], v[2]], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl dorp">${v[0]}</span>` }) }))]);
   const topo = L.tileLayer(TOPO, { maxZoom: 17, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM · <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' });
   (store.get('base', 'piste') === 'topo' ? topo : piste).addTo(map);
   map.attributionControl.addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');

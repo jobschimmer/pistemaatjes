@@ -1,6 +1,6 @@
 // Offline: app en kaartgegevens uit de cache als er geen bereik is. Eerst netwerk (kort), anders cache.
-const V = 'pm-v9', TILES = 'pm-tiles-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'route.js', 'data/montafon.json', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
+const V = 'pm-v10', TILES = 'pm-tiles-v1';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'route.js', 'data/montafon.json', 'data/relief.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
   'vendor/leaflet.css', 'vendor/leaflet.js', 'vendor/mqtt.min.js', 'vendor/qrcode.js', 'vendor/images/layers.png', 'vendor/images/layers-2x.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => Promise.allSettled(SHELL.map(u => c.add(u))))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== TILES && k !== 'pm-cfg').map(k => caches.delete(k)))).then(() => self.clients.claim())));
