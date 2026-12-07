@@ -1,0 +1,9 @@
+name = "pistemaatjes-push"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Na `npx wrangler kv namespace create PUSH` het id hieronder invullen.
+[[kv_namespaces]]
+binding = "PUSH"
+id = "VUL_HIER_HET_KV_ID_IN"

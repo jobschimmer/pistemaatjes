@@ -41,6 +41,8 @@ const PRESETS = [
   { id: '0zSPVKee5GhXMVw13r4Bbx', n: 'Après Ski Österreich 🇦🇹', by: 'Micky Rouvroye · alleen Duitstalig' },
   { id: '3Vuj6No7f29GhoMPB2dVpl', n: 'Après Ski Party 2026 · EDM', by: 'Electronic Future' },
 ];
+// Adres van het meldingen-servertje (zie push/worker.js). Leeg = meldingen alleen als de app open staat.
+const PUSH_URL = '';
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
 // Eén vaste groep voor iedereen die de app opent: geen code nodig. Een link met #g=… geeft nog wel een aparte, besloten groep.
 const DEFAULT_GROUP = 'pistemaatjes-montafon-2026';
@@ -236,6 +238,30 @@ document.addEventListener('visibilitychange', () => {
   syncWake(); if (S.group) { startGeo(); publishMe(true); }
 });
 
+// ---------- meldingen als de app dicht is ----------
+async function pushPost(path, body) {
+  if (!PUSH_URL || !S.group) return;
+  try { await fetch(PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ topic: S.group.topic, id: S.me.id, ...body }), keepalive: true }); } catch { }
+}
+async function syncPush() {
+  if (!PUSH_URL || !S.group || !('PushManager' in window) || window.Notification?.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await fetch(PUSH_URL + '/key').then(r => r.json());
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    }
+    await (await caches.open('pm-cfg')).put('push', new Response(JSON.stringify({ url: PUSH_URL, topic: S.group.topic })));
+    await pushPost('/sub', { endpoint: sub.endpoint });
+  } catch { }
+}
+const alarmText = a => ({
+  title: a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : `${KINDS[a.kind].em} ${pick(CALLS[a.kind](a.from.name), a.id)}`,
+  body: [a.place ? (a.kind === 'hulp' ? 'Locatie: ' : 'Bij ') + a.place.n : '', a.kind === 'hulp' ? '' : whenText(a)].filter(Boolean).join(' · '),
+});
+
 // ---------- route over de piste ----------
 let G; const routeCache = new Map();
 function routeTo(p) {
@@ -368,6 +394,7 @@ $('#sh-send').onclick = () => {
   S.alarm = { id: randomId(8), kind: draft.kind, from: { id: S.me.id, name: S.me.name }, place: pl ? { n: pl.n, lat: pl.lat, lon: pl.lon } : null, at: now + draft.mins * 60000, t: now };
   S.rsvp = null; store.set('rsvp', null);
   send('alarm', S.alarm); renderAlarm(); $('#sheet').hidden = true;
+  pushPost('/alarm', { alarm: S.alarm.id, ...alarmText(S.alarm) });
   playTune(draft.kind, 1);
   const n = others().length, on = clients.some(c => c.connected);
   toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? SENT[draft.kind] : 'Verstuurd, maar er is nog niemand anders in de groep');
@@ -515,13 +542,13 @@ $('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return;
 $('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
 $('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', S.share); publishMe(true); };
 $('#sw-sim').onchange = e => { S.sim = e.target.checked; store.set('sim', S.sim); S.pos = null; tr.last = null; startGeo(); renderSpeed(); toast(S.sim ? 'Testmodus aan: je skiet nu virtueel' : 'Testmodus uit'); };
-$('#btn-notif').onclick = async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Meldingen staan aan' : 'Meldingen zijn niet toegestaan'); renderGroup(); };
+$('#btn-notif').onclick = async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Meldingen staan aan' : 'Meldingen zijn niet toegestaan'); renderGroup(); syncPush(); };
 $('#btn-copy').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('Link gekopieerd'); } catch { toast(inviteUrl()); } };
 $('#btn-share').onclick = async () => { const data = { title: 'Pistemaatjes', text: 'Doe mee met onze groep in Pistemaatjes (Montafon):', url: inviteUrl() }; if (navigator.share) navigator.share(data).catch(() => { }); else $('#btn-copy').click(); };
 $('#btn-leave').onclick = async () => {
   // eigen gegevens bij de berichtendiensten wissen voordat je de groep verlaat
   for (const c of clients) if (c.connected) c.publish(`${base}/m/${S.me.id}`, '', { retain: true, qos: 1 });
-  await new Promise(r => setTimeout(r, 700));
+  await Promise.all([new Promise(r => setTimeout(r, 700)), pushPost('/unsub', {}), navigator.serviceWorker?.ready.then(r => r.pushManager?.getSubscription()).then(s => s?.unsubscribe()).catch(() => { })]);
   store.del('me'); store.del('rsvp'); store.del('stats'); location.reload();
 };
 $('#btn-wake').onclick = toggleWake;
@@ -580,7 +607,7 @@ async function start() {
   S.group = await deriveGroup(S.code);
   S.members.set(S.me.id, myState());
   renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall();
-  connect(); startGeo();
+  connect(); startGeo(); syncPush();
   navigator.getBattery?.().then(b => { const u = () => S.bat = Math.round(b.level * 100); u(); b.onlevelchange = u; }).catch(() => { });
 }
 async function boot() {

@@ -143,3 +143,36 @@ test('route: iemand halverwege een lift wordt bovenaan opgewacht', () => {
   const end = r.coords.at(-1), top = l.h[2] >= l.h[0] ? l.c.at(-1) : l.c[0];
   assert.ok(haversine(end, top) < 160, 'eindigt ' + Math.round(haversine(end, top)) + ' m van het bergstation');
 });
+
+// ---- Meldingen-servertje ----
+import worker from '../push/worker.js';
+test('push: aanmelden, alarm stuurt een geldig ondertekende push naar de anderen, niet naar de afzender', async () => {
+  const kv = new Map(), env = { PUSH: {
+    get: async (k, t) => kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null,
+    put: async (k, v) => void kv.set(k, v), delete: async k => void kv.delete(k),
+    list: async ({ prefix }) => ({ keys: [...kv.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })) }) } };
+  const call = (path, body) => worker.fetch(new Request('https://x.test' + path, body ? { method: 'POST', headers: { Origin: 'https://ski.metmooienel.nl' }, body: JSON.stringify(body) } : {}), env).then(async r => ({ status: r.status, ...(await r.json()) }));
+  const topic = 'ab'.repeat(16), sent = [], realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { sent.push([u, o]); return new Response(null, { status: u.includes('weg') ? 410 : 201 }); };
+  try {
+    const { key } = await call('/key');
+    assert.equal((await call('/sub', { topic, id: 'anna1', endpoint: 'https://fcm.googleapis.com/fcm/send/aaa' })).ok, true);
+    assert.equal((await call('/sub', { topic, id: 'bram1', endpoint: 'https://web.push.apple.com/bbb' })).ok, true);
+    assert.equal((await call('/sub', { topic, id: 'cees1', endpoint: 'https://web.push.apple.com/weg' })).ok, true);
+    assert.equal((await call('/sub', { topic, id: 'boef1', endpoint: 'https://evil.example/x' })).status, 400);
+    assert.equal((await call('/sub', { topic: 'x', id: 'anna1', endpoint: 'https://fcm.googleapis.com/a' })).status, 400);
+    const r = await call('/alarm', { topic, id: 'anna1', alarm: 'a1', title: 'Koffie!', body: 'Bij Nova Stoba' });
+    assert.equal(r.sent, 1); assert.equal(sent.length, 2);
+    assert.ok(!sent.some(([u]) => u.includes('aaa')), 'afzender krijgt geen push');
+    assert.ok(!kv.has(`s:${topic}:cees1`), 'verlopen adres is opgeruimd');
+    // handtekening controleren met de publieke sleutel
+    const [u, o] = sent.find(([u]) => u.includes('bbb')), m = o.headers.Authorization.match(/^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/);
+    assert.equal(m[4], key);
+    const dec = s => Uint8Array.from(Buffer.from(s, 'base64url'));
+    const pub = await crypto.subtle.importKey('raw', dec(key), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, dec(m[3]), new TextEncoder().encode(m[1] + '.' + m[2])));
+    const claims = JSON.parse(Buffer.from(m[2], 'base64url')); assert.equal(claims.aud, 'https://web.push.apple.com'); assert.ok(claims.exp > Date.now() / 1000);
+    assert.equal((await call('/last/' + topic)).title, 'Koffie!');
+    assert.equal((await call('/alarm', { topic, id: 'anna1', title: 'nog een' })).status, 429);
+  } finally { globalThis.fetch = realFetch; }
+});
