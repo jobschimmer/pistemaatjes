@@ -36,11 +36,8 @@ const speedLabel = v => v < 3 ? '' : v < 12 ? 'Liftsnelheid 🚡' : v < 30 ? 'Zo
 const POI_KIND = { hut: 'berghut', restaurant: 'restaurant', bar: 'bar', pub: 'bar', cafe: 'café', biergarten: 'biergarten', fast_food: 'snack' };
 const COLORS = ['#e6194b', '#f58231', '#d4a400', '#3cb44b', '#00a3a3', '#0a5fd6', '#7a3cc2', '#e0409a', '#5a4633', '#111827'];
 const DIFF = { novice: ['#1e6fd9', 'blauw'], easy: ['#1e6fd9', 'blauw'], intermediate: ['#d81e2c', 'rood'], advanced: ['#111', 'zwart'], expert: ['#111', 'zwart'], freeride: ['#e07b00', 'skiroute'], unknown: ['#6b7c8d', 'piste'] };
-const PRESETS = [
-  { id: '37i9dQZF1DWUFI0OJwxcim', n: 'Après Ski Hits 2026', by: 'Spotify' },
-  { id: '0zSPVKee5GhXMVw13r4Bbx', n: 'Après Ski Österreich 🇦🇹', by: 'Micky Rouvroye · alleen Duitstalig' },
-  { id: '3Vuj6No7f29GhoMPB2dVpl', n: 'Après Ski Party 2026 · EDM', by: 'Electronic Future' },
-];
+// De afspeellijst van de groep: Voll Gass(churn)!!
+const PLAYLIST = '7CafgsKhULOjrNyB91zbFp';
 // Adres van de meldingenserver (zie push/worker.js). Leeg = meldingen alleen als de app open staat.
 const PUSH_URL = 'https://pistemaatjes-push.pistemaatjes-d09.workers.dev';
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
@@ -53,7 +50,7 @@ const HOME = [46.985, 9.992];
 // ---------- toestand ----------
 const S = {
   me: store.get('me', null), code: null, group: null, members: new Map(), alarm: null,
-  cfg: (c => c && /^[A-Za-z0-9]{10,40}$/.test(c.playlist) ? c : { playlist: PRESETS[0].id, t: 0 })(store.get('cfg', null)), pos: null, share: store.get('share', true),
+  pos: null, share: store.get('share', true),
   sim: store.get('sim', false) || qs.has('sim'), rsvp: store.get('rsvp', null), bat: null, geoErr: null,
 };
 let D = { pistes: [], lifts: [], pois: [] }, slopePois = [];
@@ -103,7 +100,6 @@ function cleanAlarm(o) {
   const p = o.place, place = p && num(p.lat) != null && num(p.lon) != null && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180 ? { n: str(p.n, 60) || 'plek', lat: p.lat, lon: p.lon } : null;
   return { id: o.id, kind: o.kind, from: { id: o.from.id, name: str(o.from.name, 16).trim() || '?' }, place, at: o.at, t: o.t, cancelled: o.cancelled === true };
 }
-function cleanCfg(o) { return o && typeof o.playlist === 'string' && /^[A-Za-z0-9]{10,40}$/.test(o.playlist) && okTime(o.t) ? { playlist: o.playlist, by: str(o.by, 16), t: o.t } : null; }
 
 // ---------- verbinding ----------
 const clients = []; let bc, base, lastPub = 0;
@@ -145,9 +141,6 @@ async function incoming(suffix, payload) {
     const o = cleanAlarm(raw); if (!o) return;
     if (S.alarm && (S.alarm.t > o.t || (S.alarm.id === o.id && S.alarm.cancelled))) return;
     S.alarm = o; renderAlarm(); maybeRing();
-  } else if (suffix === 'cfg') {
-    const o = cleanCfg(raw);
-    if (o && o.t > S.cfg.t) { S.cfg = o; store.set('cfg', o); renderPlayer(); }
   }
 }
 function myState() {
@@ -536,16 +529,12 @@ function renderWeather({ t, berg, dal }) {
 // ---------- après ----------
 let shownPl;
 function renderPlayer() {
-  const id = S.cfg.playlist;
+  const id = PLAYLIST;
   $('#open-spotify').href = `https://open.spotify.com/playlist/${id}`;
-  $('#presets').innerHTML = PRESETS.map(p => `<button class="item ${p.id === id ? 'sel' : ''}" data-pl="${p.id}"><span class="grow"><b>${esc(p.n)}</b><small>${esc(p.by)}</small></span>${p.id === id ? '<span class="right">✓</span>' : ''}</button>`).join('') + (PRESETS.some(p => p.id === id) ? '' : `<div class="item sel"><span class="grow"><b>Eigen lijst van de groep</b><small>${S.cfg.by ? 'ingesteld door ' + esc(S.cfg.by) : ''}</small></span><span class="right">✓</span></div>`);
   if (!$('#v-apres').classList.contains('active') || shownPl === id) return;
   shownPl = id;
   $('#player').innerHTML = `<iframe title="Spotify-afspeellijst" src="https://open.spotify.com/embed/playlist/${encodeURIComponent(id)}" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
 }
-function setPlaylist(id) { S.cfg = { playlist: id, by: S.me.name, t: Date.now() }; store.set('cfg', S.cfg); send('cfg', S.cfg); renderPlayer(); toast('Afspeellijst ingesteld voor de groep'); }
-$('#presets').addEventListener('click', e => { const id = e.target.closest('[data-pl]')?.dataset.pl; if (id) setPlaylist(id); });
-$('#pl-save').onclick = () => { const m = $('#pl-input').value.match(/playlist[/:]([A-Za-z0-9]{10,40})/); if (!m) return toast('Dat is geen Spotify-playlistlink'); $('#pl-input').value = ''; setPlaylist(m[1]); };
 
 // ---------- groep & instellingen ----------
 const inviteUrl = () => `${location.origin}${location.pathname}${S.code === DEFAULT_GROUP ? '' : '#g=' + S.code}`;
