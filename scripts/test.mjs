@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { SpeedTracker, haversine, deriveGroup, seal, open, mostCentral, nearest } from '../app/lib.js';
+
+const M = 1 / 111320; // graden breedte per meter
+// Rechte afdaling naar het zuiden met vaste snelheid (m/s), 1 meting per seconde.
+function run(speeds, { devSpeed = true, acc = 8, mutate } = {}) {
+  const tr = new SpeedTracker();
+  let lat = 46.98, t = 0, alt = 2200;
+  speeds.forEach((v, i) => {
+    lat -= v * M; t += 1000; alt -= v * 0.25;
+    let fix = { lat, lon: 10.03, alt, acc, speed: devSpeed ? v : null, t };
+    if (mutate) fix = mutate(fix, i) || fix;
+    tr.add(fix);
+  });
+  return tr;
+}
+const kmh = v => v * 3.6;
+
+test('nette afdaling: topsnelheid klopt', () => {
+  const tr = run(Array(30).fill(15));
+  assert.ok(Math.abs(kmh(tr.max) - 54) < 1, `max ${kmh(tr.max)}`);
+  assert.ok(Math.abs(tr.dist - 15 * 29) < 10, `dist ${tr.dist}`);
+  assert.ok(tr.vert > 90 && tr.vert < 115, `vert ${tr.vert}`);
+});
+
+test('zonder snelheid van het toestel: berekend uit positie', () => {
+  const tr = run(Array(30).fill(20), { devSpeed: false });
+  assert.ok(Math.abs(kmh(tr.max) - 72) < 2, `max ${kmh(tr.max)}`);
+});
+
+test('positiesprong van 500 m telt niet als record', () => {
+  const tr = run(Array(30).fill(12), { devSpeed: false, mutate: (f, i) => i === 15 ? { ...f, lat: f.lat - 500 * M } : f });
+  assert.ok(kmh(tr.max) < 50, `max ${kmh(tr.max)}`);
+});
+
+test('losse snelheidspiek (240 km/u) wordt geweigerd', () => {
+  const tr = run(Array(30).fill(14), { mutate: (f, i) => i === 10 ? { ...f, speed: 67 } : f });
+  assert.ok(kmh(tr.max) < 52, `max ${kmh(tr.max)}`);
+});
+
+test('onmogelijke versnelling (50 → 125 km/u in 1 s) wordt geweigerd', () => {
+  const tr = run(Array(30).fill(14), { mutate: (f, i) => i === 10 ? { ...f, speed: 35 } : f });
+  assert.ok(kmh(tr.max) < 52, `max ${kmh(tr.max)}`);
+});
+
+test('slechte nauwkeurigheid telt niet mee', () => {
+  const tr = run(Array(20).fill(30), { acc: 80 });
+  assert.equal(tr.max, 0); assert.equal(tr.dist, 0);
+});
+
+test('stilstaan met GPS-ruis geeft geen afstand of snelheid', () => {
+  const tr = new SpeedTracker();
+  for (let i = 0; i < 120; i++) tr.add({ lat: 46.98 + (Math.sin(i * 7.3) * 4) * M, lon: 10.03 + (Math.cos(i * 3.1) * 4) * M * 1.4, alt: 2000, acc: 10, speed: null, t: i * 1000 });
+  assert.ok(tr.dist < 1, `dist ${tr.dist}`); assert.equal(tr.max, 0);
+});
+
+test('echte versnelling wordt gevolgd tot 100 km/u', () => {
+  const speeds = []; for (let v = 0; v < 28; v += 2) speeds.push(v); speeds.push(...Array(8).fill(28));
+  const tr = run(speeds);
+  assert.ok(Math.abs(kmh(tr.max) - 100.8) < 1, `max ${kmh(tr.max)}`);
+});
+
+test('filter herstelt na een reeks geweigerde metingen', () => {
+  const tr = run([...Array(10).fill(10), ...Array(10).fill(10)], { mutate: (f, i) => i >= 10 ? { ...f, lat: f.lat - 0.05 } : f });
+  assert.ok(tr.speed > 9, `speed ${tr.speed}`); assert.ok(kmh(tr.max) < 40);
+});
+
+test('versleuteling: zelfde code leest, andere code niet', async () => {
+  const a = await deriveGroup('Gaschurn-AB12'), b = await deriveGroup(' gaschurn-ab12 '), c = await deriveGroup('gaschurn-ab13');
+  assert.equal(a.topic, b.topic); assert.notEqual(a.topic, c.topic);
+  const msg = await seal(a.key, { lat: 46.98, naam: 'Job' });
+  assert.ok(!msg.includes('Job'));
+  assert.deepEqual(await open(b.key, msg), { lat: 46.98, naam: 'Job' });
+  assert.equal(await open(c.key, msg), null);
+  assert.equal(await open(a.key, 'rommel'), null);
+});
+
+test('kaartgegevens: pistes, liften en hutten aanwezig en binnen het gebied', () => {
+  const d = JSON.parse(fs.readFileSync(new URL('../app/data/montafon.json', import.meta.url)));
+  assert.ok(d.pistes.length > 300 && d.lifts.length > 50 && d.pois.length > 80);
+  for (const p of [...d.pistes, ...d.lifts]) for (const [la, lo] of p.c) assert.ok(la > 46.9 && la < 47.15 && lo > 9.8 && lo < 10.15);
+  const names = d.pois.map(p => p.n);
+  for (const n of ['Nova Stoba', 'Valisera Hüsli']) assert.ok(names.includes(n), n);
+  assert.ok(d.lifts.some(l => /Versettla/i.test(l.n)), 'Versettla Bahn');
+  // Nova Stoba ligt bij het bergstation van de Versettla
+  const nova = d.pois.find(p => p.n === 'Nova Stoba');
+  assert.ok(haversine([nova.lat, nova.lon], [46.979, 9.994]) < 500);
+});
+
+test('ontmoetingsplek: meest centrale hut ligt tussen de mensen in', () => {
+  const pois = [{ n: 'A', lat: 46.97, lon: 10.0 }, { n: 'M', lat: 46.97, lon: 10.03 }, { n: 'B', lat: 46.97, lon: 10.06 }];
+  assert.equal(mostCentral(pois, [[46.97, 10.0], [46.97, 10.06]]).n, 'M');
+  assert.equal(nearest(pois, [46.97, 10.055], 1)[0].n, 'B');
+});
