@@ -1,0 +1,501 @@
+import { haversine, bearing, compass, fmtDist, fmtAgo, SpeedTracker, deriveGroup, seal, open, nearest, mostCentral, randomId, normCode } from './lib.js';
+
+// ---------- hulpjes ----------
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const qs = new URLSearchParams(location.search);
+const NS = 'pm.' + (qs.get('u') || '') + '.'; // ?u=… geeft een tweede identiteit in dezelfde browser (testen)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch { } },
+  del(k) { try { localStorage.removeItem(NS + k); } catch { } },
+};
+const today = () => new Date().toLocaleDateString('sv-SE');
+const hhmm = t => new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+const kmh = v => Math.round((v || 0) * 3.6);
+const r5 = x => Math.round(x * 1e5) / 1e5;
+let toastT; function toast(msg) { const el = $('#toast'); el.textContent = msg; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 3200); }
+
+const KINDS = {
+  koffie: { em: '☕', t: 'Koffie-alarm', call: 'Koffie!' },
+  bier: { em: '🍺', t: 'Weißbier-alarm', call: 'Weißbier!' },
+  lunch: { em: '🍽️', t: 'Lunch', call: 'Lunch!' },
+  hulp: { em: '🆘', t: 'Hulp nodig', call: 'Hulp nodig!' },
+};
+const POI_KIND = { hut: 'berghut', restaurant: 'restaurant', bar: 'bar', pub: 'bar', cafe: 'café', biergarten: 'biergarten', fast_food: 'snack' };
+const COLORS = ['#e6194b', '#f58231', '#d4a400', '#3cb44b', '#00a3a3', '#0a5fd6', '#7a3cc2', '#e0409a', '#5a4633', '#111827'];
+const DIFF = { novice: ['#1e6fd9', 'blauw'], easy: ['#1e6fd9', 'blauw'], intermediate: ['#d81e2c', 'rood'], advanced: ['#111', 'zwart'], expert: ['#111', 'zwart'], freeride: ['#e07b00', 'skiroute'], unknown: ['#6b7c8d', 'piste'] };
+const PRESETS = [
+  { id: '37i9dQZF1DWUFI0OJwxcim', n: 'Après Ski Hits 2026', by: 'Spotify' },
+  { id: '0zSPVKee5GhXMVw13r4Bbx', n: 'Après Ski Österreich 🇦🇹', by: 'Micky Rouvroye · alleen Duitstalig' },
+  { id: '3Vuj6No7f29GhoMPB2dVpl', n: 'Après Ski Party 2026 · EDM', by: 'Electronic Future' },
+];
+const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
+const HOME = [46.985, 9.992];
+
+// ---------- toestand ----------
+const S = {
+  me: store.get('me', null), code: null, group: null, members: new Map(), alarm: null,
+  cfg: (c => c && /^[A-Za-z0-9]{10,40}$/.test(c.playlist) ? c : { playlist: PRESETS[0].id, t: 0 })(store.get('cfg', null)), pos: null, share: store.get('share', true),
+  sim: store.get('sim', false) || qs.has('sim'), rsvp: store.get('rsvp', null), bat: null, geoErr: null,
+};
+let D = { pistes: [], lifts: [], pois: [] }, slopePois = [];
+const saved = store.get('stats', null);
+const tr = new SpeedTracker(saved && saved.day === today() ? saved.s : null);
+const seen = new Set(store.get('seen', []));
+
+// ---------- geluid ----------
+let ac, ringT;
+function audio() { try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch { } return ac; }
+function tone(f, at, dur, type = 'sine', vol = .3, f2) {
+  const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + at;
+  o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.linearRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(vol, t0 + .02); g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+  o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0 + dur + .05);
+}
+const TUNES = {
+  koffie() { [[988, 0], [784, .38], [988, 1.0], [784, 1.38]].forEach(([f, t]) => { tone(f, t, .9, 'sine', .35); tone(f * 2, t, .5, 'sine', .1); }); },
+  bier() { [0, .9].forEach((b, i) => { tone(i ? 87 : 116, b, .28, 'square', .22); [.3, .6].forEach(c => { tone(349, b + c, .16, 'triangle', .22); tone(440, b + c, .16, 'triangle', .22); tone(523, b + c, .16, 'triangle', .18); }); }); tone(698, 1.8, .35, 'triangle', .25); },
+  lunch() { [0, .28, .56].forEach(t => tone(1319, t, .6, 'triangle', .3)); },
+  hulp() { [0, .8, 1.6].forEach(t => tone(620, t, .75, 'sawtooth', .3, 1250)); },
+};
+function playTune(kind, loops = 1) {
+  if (!audio()) return; stopTune(); let n = 0;
+  const go = () => { try { TUNES[kind]?.(); } catch { } if (++n >= loops) stopTune(); };
+  go(); if (loops > 1) ringT = setInterval(go, 2600);
+}
+function stopTune() { clearInterval(ringT); ringT = null; }
+addEventListener('pointerdown', () => audio(), { passive: true });
+
+// ---------- controle van binnenkomende berichten ----------
+// Alles wat van buiten komt wordt eerst opgeschoond: alleen verwachte velden, met het juiste type en begrensde lengte.
+const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+const okId = v => typeof v === 'string' && /^[a-z0-9]{6,16}$/.test(v);
+const okTime = t => num(t) != null && t <= Date.now() + 120000;
+const okColor = c => /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#555555';
+function cleanMember(o) {
+  if (!o || !okId(o.id) || !okTime(o.t)) return null;
+  const lat = num(o.lat), lon = num(o.lon), pos = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  return { id: o.id, name: str(o.name, 16).trim() || '?', color: okColor(o.color), t: o.t, day: str(o.day, 10), max: Math.min(Math.max(num(o.max) ?? 0, 0), 42), dist: Math.max(num(o.dist) ?? 0, 0), vert: Math.max(num(o.vert) ?? 0, 0), bat: num(o.bat),
+    rsvp: o.rsvp && okId(o.rsvp.id) && ['ja', 'nee'].includes(o.rsvp.a) ? { id: o.rsvp.id, a: o.rsvp.a } : null,
+    lat: pos ? lat : null, lon: pos ? lon : null, alt: num(o.alt), acc: num(o.acc), spd: Math.min(Math.max(num(o.spd) ?? 0, 0), 42) };
+}
+function cleanAlarm(o) {
+  if (!o || !Object.hasOwn(KINDS, o.kind) || !okId(o.id) || !okTime(o.t) || num(o.at) == null || !o.from || !okId(o.from.id)) return null;
+  const p = o.place, place = p && num(p.lat) != null && num(p.lon) != null && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180 ? { n: str(p.n, 60) || 'plek', lat: p.lat, lon: p.lon } : null;
+  return { id: o.id, kind: o.kind, from: { id: o.from.id, name: str(o.from.name, 16).trim() || '?' }, place, at: o.at, t: o.t, cancelled: o.cancelled === true };
+}
+function cleanCfg(o) { return o && typeof o.playlist === 'string' && /^[A-Za-z0-9]{10,40}$/.test(o.playlist) && okTime(o.t) ? { playlist: o.playlist, by: str(o.by, 16), t: o.t } : null; }
+
+// ---------- verbinding ----------
+const clients = []; let bc, base, lastPub = 0;
+const EXPIRY = 48 * 3600; // berichten verdwijnen na 48 uur van de berichtendiensten
+function connect() {
+  base = `pm1/${S.group.topic}`;
+  if (window.mqtt) for (const url of BROKERS) {
+    try {
+      const c = window.mqtt.connect(url, { clientId: 'pm_' + randomId(10), protocolVersion: 5, keepalive: 30, reconnectPeriod: 5000, connectTimeout: 9000, clean: true });
+      c.on('connect', () => { c.subscribe(`${base}/#`, { qos: 1 }); updateConn(); publishMe(true); });
+      c.on('close', updateConn); c.on('error', () => { });
+      c.on('message', (topic, buf) => incoming(topic.slice(base.length + 1), buf.toString()));
+      clients.push(c);
+    } catch { }
+  }
+  if (!qs.has('nobc')) try { bc = new BroadcastChannel('pm-' + S.group.topic); bc.onmessage = e => incoming(e.data.s, e.data.p); } catch { }
+  updateConn();
+}
+function updateConn() {
+  const n = clients.filter(c => c.connected).length;
+  $('#conn').className = 'dot ' + (n ? 'on' : 'off');
+  $('#conn-detail').textContent = n ? `Verbonden via ${n} van ${BROKERS.length} berichtendiensten.` : 'Geen verbinding. Kaart en snelheid werken wel; locaties en alarmen komen door zodra er weer bereik is.';
+}
+async function send(suffix, obj, retain = true) {
+  const p = await seal(S.group.key, obj);
+  for (const c of clients) if (c.connected) c.publish(`${base}/${suffix}`, p, { retain, qos: 1, properties: { messageExpiryInterval: EXPIRY } });
+  try { bc?.postMessage({ s: suffix, p }); } catch { }
+}
+async function incoming(suffix, payload) {
+  if (!payload) return;
+  const raw = await open(S.group.key, payload); if (!raw || typeof raw !== 'object') return;
+  if (suffix.startsWith('m/')) {
+    const o = cleanMember(raw);
+    if (!o || o.id !== suffix.slice(2) || o.id === S.me.id) return;
+    const old = S.members.get(o.id); if (old && old.t >= o.t) return;
+    if (Date.now() - o.t > 3 * 864e5) return;
+    S.members.set(o.id, o); renderMembers();
+  } else if (suffix === 'alarm') {
+    const o = cleanAlarm(raw); if (!o) return;
+    if (S.alarm && (S.alarm.t > o.t || (S.alarm.id === o.id && S.alarm.cancelled))) return;
+    S.alarm = o; renderAlarm(); maybeRing();
+  } else if (suffix === 'cfg') {
+    const o = cleanCfg(raw);
+    if (o && o.t > S.cfg.t) { S.cfg = o; store.set('cfg', o); renderPlayer(); }
+  }
+}
+function myState() {
+  const o = { id: S.me.id, name: S.me.name, color: S.me.color, t: Date.now(), day: today(), max: tr.max, dist: tr.dist, vert: tr.vert, rsvp: S.rsvp, bat: S.bat };
+  if (S.share && S.pos) Object.assign(o, { lat: r5(S.pos.lat), lon: r5(S.pos.lon), alt: S.pos.alt == null ? null : Math.round(S.pos.alt), acc: Math.round(S.pos.acc), spd: tr.speed, pt: S.pos.t });
+  return o;
+}
+function publishMe(force) {
+  if (!S.group) return;
+  const now = Date.now(), every = tr.speed > 1 ? 10000 : 45000;
+  if (!force && now - lastPub < every) return;
+  lastPub = now; const st = myState(); S.members.set(S.me.id, st); send(`m/${S.me.id}`, st); renderMembers();
+}
+setInterval(() => publishMe(false), 15000);
+
+// ---------- locatie & snelheid ----------
+let watchId, simT;
+function onFix(fix) {
+  const first = !S.pos;
+  S.geoErr = null; S.pos = fix; tr.add(fix);
+  store.set('stats', { day: today(), s: tr.snapshot() });
+  renderSpeed(); publishMe(first); updateMeOnMap();
+}
+function startGeo() {
+  stopGeo();
+  if (S.sim) return startSim();
+  if (!navigator.geolocation || !isSecureContext) { S.geoErr = 'Locatie werkt alleen via een beveiligde (https) link.'; return renderSpeed(); }
+  watchId = navigator.geolocation.watchPosition(
+    p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, speed: p.coords.speed, t: p.timestamp || Date.now() }),
+    e => { S.geoErr = e.code === 1 ? 'Locatie is geweigerd. Sta locatie toe voor deze site in de instellingen van je browser en herlaad.' : 'Nog geen GPS-signaal. Ga naar buiten of wacht even.'; renderSpeed(); },
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
+function stopGeo() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; clearInterval(simT); simT = null; }
+function startSim() {
+  const len = c => c.slice(1).reduce((s, p, i) => s + haversine(c[i], p), 0);
+  const cand = D.pistes.filter(p => !p.a && p.c.length > 10).map(p => ({ p, l: len(p.c) })).filter(x => x.l > 1200).sort((a, b) => b.l - a.l).slice(0, 24);
+  if (!cand.length) return;
+  const h = [...S.me.id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7);
+  const c = cand[h % cand.length].p.c; let i = 0, off = 0, t = h % 40, alt = 2300;
+  simT = setInterval(() => {
+    t++; const v = 14 + 8 * Math.sin(t / 7); let step = v;
+    while (i < c.length - 1) { const d = haversine(c[i], c[i + 1]); if (off + step < d) { off += step; break; } step -= d - off; off = 0; i++; }
+    if (i >= c.length - 1) { i = 0; off = 0; alt = 2300; }
+    const d = haversine(c[i], c[i + 1]) || 1, f = off / d;
+    alt -= v * .22;
+    onFix({ lat: c[i][0] + (c[i + 1][0] - c[i][0]) * f, lon: c[i][1] + (c[i + 1][1] - c[i][1]) * f, alt, acc: 6, speed: v, t: Date.now() });
+  }, 1000);
+}
+function renderSpeed() {
+  const v = Math.min(kmh(tr.speed), 199), ARC = 377, top = 120;
+  $('#spd').textContent = v;
+  $('#g-val').style.strokeDasharray = `${Math.min(v / top, 1) * ARC} 400`;
+  const m = Math.min(kmh(tr.max) / top, 1) * ARC;
+  $('#g-max').style.strokeDasharray = tr.max > 0 ? `0.1 ${Math.max(m - .1, 0)} 3 400` : '0 400';
+  $('#st-max').textContent = kmh(tr.max);
+  $('#st-dist').textContent = (tr.dist / 1000).toFixed(1).replace('.', ',');
+  $('#st-vert').textContent = Math.round(tr.vert);
+  $('#st-alt').textContent = S.pos?.alt != null ? Math.round(S.pos.alt) : '–';
+  $('#gps-status').textContent = S.geoErr || (S.pos ? `${S.sim ? 'Testmodus · ' : ''}GPS nauwkeurig tot ${Math.round(S.pos.acc)} m${S.pos.acc > 30 ? ' (te onnauwkeurig, telt niet mee)' : ''}` : 'Wacht op GPS…');
+}
+let wake;
+async function toggleWake() {
+  if (wake) { await wake.release().catch(() => { }); wake = null; }
+  else try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { if (document.visibilityState === 'visible') return; }); } catch { toast('Dit toestel kan het scherm niet aan houden'); }
+  $('#btn-wake').textContent = wake ? '🔆 Scherm blijft aan ✓' : '🔆 Scherm aan houden';
+  store.set('wake', !!wake);
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') { if (store.get('wake', false) && navigator.wakeLock) try { wake = await navigator.wakeLock.request('screen'); } catch { } publishMe(true); }
+});
+
+// ---------- leden ----------
+const others = () => [...S.members.values()].filter(m => m.id !== S.me.id);
+const fresh = m => Date.now() - m.t < 5 * 60000;
+const initials = n => esc((n || '?').trim().slice(0, 2).toUpperCase());
+const av = m => `<span class="av" style="background:${esc(m.color || '#555')}">${initials(m.name)}</span>`;
+function relTo(m) {
+  if (m.lat == null || !S.pos) return null;
+  const a = [S.pos.lat, S.pos.lon], b = [m.lat, m.lon];
+  return { d: haversine(a, b), dir: compass(bearing(a, b)), dh: (m.alt != null && S.pos.alt != null) ? Math.round(m.alt - S.pos.alt) : null };
+}
+function renderMembers() {
+  const all = [...S.members.values()].sort((a, b) => (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name)));
+  const n = all.length;
+  $('#groep-count').textContent = n > 1 ? `${n} maatjes` : 'Groep';
+  $('#member-list').innerHTML = all.map(m => {
+    const mine = m.id === S.me.id, r = mine ? null : relTo(m);
+    const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : (m.lat == null ? 'deelt geen locatie' : fmtAgo(Date.now() - m.t))];
+    if (!mine && m.spd > 1.5 && fresh(m)) bits.push(`${kmh(m.spd)} km/u`);
+    if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
+    return `<button class="item ${fresh(m) || mine ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
+  }).join('');
+  $('#alarm-hint').textContent = n < 2 ? 'Je bent nog alleen in deze groep. Nodig de anderen uit via de knop "Groep" rechtsboven.' : '';
+  // klassement
+  const rank = all.filter(m => m.day === today() && m.max > 0).sort((a, b) => b.max - a.max);
+  $('#board').innerHTML = rank.length ? rank.map((m, i) => `<div class="item"><span class="rank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${av(m)}<span class="grow"><b>${esc(m.name)}</b><small>${(m.dist / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(m.vert)} hm</small></span><span class="right">${kmh(m.max)} km/u</span></div>`).join('') : '<p class="hint">Nog geen afdalingen vandaag.</p>';
+  updateMarkers(); if (S.alarm) renderAlarm();
+}
+setInterval(renderMembers, 30000);
+
+// ---------- alarm ----------
+const alarmLive = a => a && !a.cancelled && Date.now() < a.at + 60 * 60000;
+function whenText(a) { const mins = Math.round((a.at - Date.now()) / 60000); return mins > 1 ? `om ${hhmm(a.at)} (over ${mins} min)` : mins < -1 ? `sinds ${hhmm(a.at)}` : 'nu'; }
+function placeRel(a) { if (!a.place || !S.pos) return ''; const p = [a.place.lat, a.place.lon], me = [S.pos.lat, S.pos.lon]; return `${fmtDist(haversine(me, p))} van jou, richting ${compass(bearing(me, p))}`; }
+function renderAlarm() {
+  const a = S.alarm, el = $('#alarm-card');
+  if (!alarmLive(a)) { el.innerHTML = ''; updateMeet(); return; }
+  const k = KINDS[a.kind], mine = a.from.id === S.me.id;
+  const chips = [...S.members.values()].filter(m => m.id !== a.from.id).map(m => {
+    const ans = m.rsvp?.id === a.id ? m.rsvp.a : null;
+    return `<span class="chip ${ans || ''}">${ans === 'ja' ? '✓' : ans === 'nee' ? '✗' : '…'} ${esc(m.name)}</span>`;
+  }).join('');
+  const my = S.rsvp?.id === a.id ? S.rsvp.a : null;
+  el.innerHTML = `<div class="card live ${a.kind}"><h3>${k.em} ${esc(k.call)} ${a.place ? 'bij ' + esc(a.place.n) : ''}</h3>
+    <div class="meta">${esc(a.from.name)} · ${whenText(a)}${placeRel(a) ? ' · ' + placeRel(a) : ''}</div>
+    <div class="chips">${chips}</div>
+    <div class="row">${mine ? '<button class="btn ghost" data-act="cancel">Annuleer alarm</button>' : `<button class="btn ${my === 'ja' ? '' : 'ghost'}" data-act="ja">${my === 'ja' ? '✓ Ik kom' : 'Ik kom!'}</button><button class="btn ghost" data-act="nee">${my === 'nee' ? '✗ Overgeslagen' : 'Sla over'}</button>`}${a.place ? '<button class="btn ghost" data-act="map">Kaart</button>' : ''}</div></div>`;
+  updateMeet();
+}
+setInterval(renderAlarm, 30000);
+function answer(a) { S.rsvp = { id: S.alarm.id, a }; store.set('rsvp', S.rsvp); publishMe(true); renderAlarm(); }
+$('#alarm-card').addEventListener('click', e => {
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  if (act === 'ja' || act === 'nee') answer(act);
+  if (act === 'map') showPlace(S.alarm.place);
+  if (act === 'cancel') { S.alarm = { ...S.alarm, cancelled: true, t: Date.now() }; send('alarm', S.alarm); renderAlarm(); toast('Alarm geannuleerd'); }
+});
+function maybeRing() {
+  const a = S.alarm;
+  if (!alarmLive(a) || a.from.id === S.me.id || seen.has(a.id) || Date.now() - a.t > 15 * 60000) { if (a?.cancelled && !$('#ring').hidden) closeRing(); return; }
+  seen.add(a.id); store.set('seen', [...seen].slice(-30));
+  const k = KINDS[a.kind];
+  $('#ring').className = 'overlay ring ' + a.kind;
+  $('#rg-em').textContent = k.em;
+  $('#rg-title').textContent = a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : `${a.from.name} roept: ${k.call}`;
+  $('#rg-place').textContent = a.place ? (a.kind === 'hulp' ? 'Locatie: ' : 'Bij ') + a.place.n : '';
+  $('#rg-when').textContent = a.kind === 'hulp' ? '' : whenText(a);
+  $('#rg-dist').textContent = placeRel(a);
+  $('#rg-yes').textContent = a.kind === 'hulp' ? 'Ik kom eraan' : 'Ik kom!';
+  $('#rg-map').hidden = !a.place;
+  $('#ring').hidden = false;
+  playTune(a.kind, 10);
+  try { navigator.vibrate?.([400, 150, 400, 150, 800]); } catch { }
+  if (document.hidden && window.Notification?.permission === 'granted') navigator.serviceWorker?.ready.then(r => r.showNotification($('#rg-title').textContent, { body: [$('#rg-place').textContent, $('#rg-when').textContent].filter(Boolean).join(' · '), tag: 'alarm', renotify: true, icon: 'icon-512.png', vibrate: [400, 150, 400] })).catch(() => { });
+}
+function closeRing() { stopTune(); $('#ring').hidden = true; }
+$('#rg-yes').onclick = () => { closeRing(); answer('ja'); };
+$('#rg-no').onclick = () => { closeRing(); answer('nee'); };
+$('#rg-map').onclick = () => { closeRing(); showPlace(S.alarm.place); };
+
+// alarm samenstellen
+let draft;
+function placeOptions(kind) {
+  const opts = [];
+  if (S.pos) opts.push({ label: 'Hier, waar ik nu sta', n: `de plek van ${S.me.name}`, lat: r5(S.pos.lat), lon: r5(S.pos.lon), sub: 'mijn huidige plek' });
+  if (kind === 'hulp') return opts;
+  const pts = [...S.members.values()].filter(m => m.lat != null && (fresh(m) || m.id === S.me.id)).map(m => [m.lat, m.lon]);
+  const cen = mostCentral(slopePois, pts);
+  if (cen) opts.push({ n: cen.n, lat: cen.lat, lon: cen.lon, sub: `meest centraal voor de groep · verste maatje ${fmtDist(cen.worst)} hemelsbreed` });
+  if (S.pos) for (const p of nearest(slopePois, [S.pos.lat, S.pos.lon], 4)) if (!opts.some(o => o.n === p.n)) opts.push({ n: p.n, lat: p.lat, lon: p.lon, sub: `${POI_KIND[p.k] || 'horeca'} · ${fmtDist(p.d)} van jou` });
+  return opts;
+}
+function openSheet(kind, preset) {
+  const k = KINDS[kind], opts = placeOptions(kind);
+  if (preset) opts.unshift({ ...preset, sub: 'gekozen op de kaart' });
+  draft = { kind, place: opts[0] || null, mins: 0, opts };
+  $('#sh-title').textContent = `${k.em} ${k.t}`;
+  let h = '';
+  if (kind === 'hulp') h += `<p>Iedereen in de groep krijgt een luid alarm met jouw locatie. Bij een ongeluk: bel eerst de <a href="tel:140"><b>Bergrettung 140</b></a> of <a href="tel:112"><b>112</b></a>.</p>`;
+  h += '<h4>Waar?</h4><div class="list" id="sh-places">';
+  h += opts.length ? opts.map((o, i) => `<button class="item ${i ? '' : 'sel'}" data-i="${i}"><span class="grow"><b>${esc(o.label || o.n)}</b><small>${esc(o.sub)}</small></span></button>`).join('') : '<p class="hint">Nog geen GPS, dus er gaat geen plek mee. Je kunt ook op de kaart een hut aantikken en daar een alarm starten.</p>';
+  h += '</div>';
+  if (kind !== 'hulp') h += `<h4>Wanneer?</h4><div class="when" id="sh-when">${[0, 15, 30, 45].map(m => `<button data-m="${m}" class="${m ? '' : 'sel'}">${m ? `over ${m} min` : 'Nu'}</button>`).join('')}</div>`;
+  $('#sh-body').innerHTML = h;
+  $('#sh-send').textContent = kind === 'hulp' ? 'Stuur hulpoproep' : 'Verstuur alarm';
+  $('#sheet').hidden = false;
+}
+$('#sh-body').addEventListener('click', e => {
+  const p = e.target.closest('#sh-places [data-i]'), w = e.target.closest('#sh-when [data-m]');
+  if (p) { draft.place = draft.opts[+p.dataset.i]; $$('#sh-places .item').forEach(x => x.classList.toggle('sel', x === p)); }
+  if (w) { draft.mins = +w.dataset.m; $$('#sh-when button').forEach(x => x.classList.toggle('sel', x === w)); }
+});
+$('#sh-cancel').onclick = () => $('#sheet').hidden = true;
+$('#sh-send').onclick = () => {
+  const now = Date.now(), pl = draft.place;
+  S.alarm = { id: randomId(8), kind: draft.kind, from: { id: S.me.id, name: S.me.name }, place: pl ? { n: pl.n, lat: pl.lat, lon: pl.lon } : null, at: now + draft.mins * 60000, t: now };
+  S.rsvp = null; store.set('rsvp', null);
+  send('alarm', S.alarm); renderAlarm(); $('#sheet').hidden = true;
+  playTune(draft.kind, 1);
+  const n = others().length, on = clients.some(c => c.connected);
+  toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? `Alarm verstuurd naar ${n} ${n === 1 ? 'maatje' : 'maatjes'}` : 'Alarm verstuurd (nog niemand anders in de groep)');
+};
+$$('.alarm-btn').forEach(b => b.onclick = () => openSheet(b.dataset.kind));
+$('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (m?.lat != null) showPlace(m, 16); else if (id === S.me.id && S.pos) showPlace(S.pos, 16); });
+
+// ---------- kaart ----------
+let map, markers = new Map(), meMarker, meAcc, meetMarker;
+function initMap() {
+  if (map || !window.L) return;
+  map = L.map('map', { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(HOME, 13);
+  map.attributionControl.setPrefix(false);
+  const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM · <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' }).addTo(map);
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  L.control.layers({ 'Bergkaart': topo, 'Standaard': osm }, null, { position: 'topright' }).addTo(map);
+  for (const p of D.pistes) {
+    const [col, label] = DIFF[p.d] || DIFF.unknown, title = `<b>${esc(p.n || 'Piste')}</b>${p.r ? ' · nr. ' + esc(p.r) : ''}<br>${label}`;
+    if (p.a) L.polygon(p.c, { color: col, weight: 1, fillOpacity: .18, interactive: false }).addTo(map);
+    else L.polyline(p.c, { color: col, weight: 4, opacity: .9, dashArray: p.d === 'freeride' ? '6 6' : null }).bindPopup(title).addTo(map);
+  }
+  for (const l of D.lifts) L.polyline(l.c, { color: '#333', weight: 2, dashArray: '2 5' }).bindPopup(`<b>🚡 ${esc(l.n || 'Lift')}</b>`).addTo(map);
+  D.pois.forEach((p, i) => {
+    if (!p.s) return;
+    L.circleMarker([p.lat, p.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#7a3cc2', fillOpacity: 1 })
+      .bindPopup(() => `<b>${esc(p.n)}</b><br>${POI_KIND[p.k] || 'horeca'}${S.pos ? ' · ' + fmtDist(haversine([S.pos.lat, S.pos.lon], [p.lat, p.lon])) : ''}<div class="row"><button class="btn" data-poi="${i}" data-kind="koffie">☕</button><button class="btn" data-poi="${i}" data-kind="bier">🍺</button><button class="btn" data-poi="${i}" data-kind="lunch">🍽️</button></div>`).addTo(map);
+  });
+  $('#map').addEventListener('click', e => { const b = e.target.closest('[data-poi]'); if (!b) return; const p = D.pois[+b.dataset.poi]; map.closePopup(); openSheet(b.dataset.kind, { n: p.n, lat: p.lat, lon: p.lon }); });
+  updateMarkers(); updateMeOnMap(); updateMeet();
+}
+const mkIcon = (m, cls = '') => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="mk ${cls}" style="transform:translate(-50%,-19px);position:absolute">${av(m)}<span>${esc(m.name)}</span></div>` });
+function updateMarkers() {
+  if (!map) return;
+  const ids = new Set();
+  for (const m of others()) {
+    if (m.lat == null) continue; ids.add(m.id);
+    let mk = markers.get(m.id);
+    if (!mk) { mk = L.marker([m.lat, m.lon], { zIndexOffset: 500 }).addTo(map); markers.set(m.id, mk); }
+    mk.setLatLng([m.lat, m.lon]).setIcon(mkIcon(m, fresh(m) ? '' : 'stale'));
+    const r = relTo(m);
+    mk.bindPopup(`<b>${esc(m.name)}</b><br>${fmtAgo(Date.now() - m.t)}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
+  }
+  for (const [id, mk] of markers) if (!ids.has(id)) { mk.remove(); markers.delete(id); }
+}
+function updateMeOnMap() {
+  if (!map || !S.pos) return;
+  const ll = [S.pos.lat, S.pos.lon];
+  if (!meMarker) { meAcc = L.circle(ll, { radius: S.pos.acc, color: '#0a5fd6', weight: 1, fillOpacity: .12, interactive: false }).addTo(map); meMarker = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 3, fillColor: '#0a5fd6', fillOpacity: 1 }).bindPopup('Jij').addTo(map); }
+  meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(Math.min(S.pos.acc, 300));
+}
+function updateMeet() {
+  if (!map) return;
+  meetMarker?.remove(); meetMarker = null;
+  const a = S.alarm; if (!alarmLive(a) || !a.place) return;
+  meetMarker = L.marker([a.place.lat, a.place.lon], { zIndexOffset: 900, icon: mkIcon({ name: a.place.n, color: '#fff' }, 'meet') }).addTo(map);
+  meetMarker.getElement()?.querySelector('.av')?.replaceChildren(KINDS[a.kind].em);
+}
+function showPlace(p, z = 15) { show('kaart'); if (map && p) map.setView([p.lat, p.lon], Math.max(map.getZoom(), z)); }
+$('#map-me').onclick = () => S.pos ? map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 15)) : toast(S.geoErr || 'Nog geen GPS-positie');
+$('#map-groep').onclick = () => { const pts = [...others().filter(m => m.lat != null).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])]; pts.length ? map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }) : toast('Nog niemand met een locatie'); };
+$('#map-gebied').onclick = () => map.setView(HOME, 13);
+
+// ---------- berg: sneeuw & weer ----------
+const WMO = c => c === 0 ? ['☀️', 'zonnig'] : c <= 2 ? ['🌤️', 'licht bewolkt'] : c === 3 ? ['☁️', 'bewolkt'] : c <= 48 ? ['🌫️', 'mist'] : c <= 67 ? ['🌧️', 'regen'] : c <= 77 ? ['🌨️', 'sneeuw'] : c <= 82 ? ['🌧️', 'buien'] : c <= 86 ? ['🌨️', 'sneeuwbuien'] : ['⛈️', 'onweer'];
+async function loadWeather() {
+  const cache = store.get('wx', null);
+  if (cache) renderWeather(cache);
+  if (cache && Date.now() - cache.t < 20 * 60000) return;
+  try {
+    const url = (la, lo, el) => `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&elevation=${el}&current=temperature_2m,snow_depth,wind_speed_10m,wind_gusts_10m,weather_code&daily=snowfall_sum,temperature_2m_max,temperature_2m_min,weather_code&timezone=Europe%2FVienna&forecast_days=4`;
+    const [berg, dal] = await Promise.all([fetch(url(46.98, 9.992, 2000)).then(r => r.json()), fetch(url(46.985, 10.027, 1000)).then(r => r.json())]);
+    if (!berg.current || !dal.current) throw 0;
+    const wx = { t: Date.now(), berg, dal }; store.set('wx', wx); renderWeather(wx);
+  } catch { if (!cache) $('#weer').innerHTML = '<p class="hint">Weer kon niet geladen worden (geen verbinding).</p>'; }
+}
+function renderWeather({ t, berg, dal }) {
+  const card = (naam, d) => { const c = d.current, [em, tx] = WMO(c.weather_code); return `<div class="wx"><small>${naam}</small><div class="snow">${Math.round(c.snow_depth * 100)}<i> cm sneeuw</i></div><p>${em} ${tx}, ${Math.round(c.temperature_2m)}°C</p><p>💨 ${Math.round(c.wind_speed_10m)} km/u, vlagen ${Math.round(c.wind_gusts_10m)}</p></div>`; };
+  const d = berg.daily, days = d.time.map((day, i) => { const [em] = WMO(d.weather_code[i]); return `<div>${i ? new Date(day).toLocaleDateString('nl-NL', { weekday: 'short' }) : 'vandaag'}<b>${em} ${Math.round(d.temperature_2m_min[i])}° / ${Math.round(d.temperature_2m_max[i])}°</b>${d.snowfall_sum[i] >= 1 ? `❄️ +${Math.round(d.snowfall_sum[i])} cm` : 'geen sneeuw'}</div>`; }).join('');
+  $('#weer').innerHTML = card('Berg · Nova 2000 m', berg) + card('Dal · Gaschurn 1000 m', dal) + `<div class="wx full"><small>Vooruitzicht op de berg · bijgewerkt ${hhmm(t)}</small><div class="days">${days}</div></div>`;
+}
+
+// ---------- après ----------
+let shownPl;
+function renderPlayer() {
+  const id = S.cfg.playlist;
+  $('#open-spotify').href = `https://open.spotify.com/playlist/${id}`;
+  $('#presets').innerHTML = PRESETS.map(p => `<button class="item ${p.id === id ? 'sel' : ''}" data-pl="${p.id}"><span class="grow"><b>${esc(p.n)}</b><small>${esc(p.by)}</small></span>${p.id === id ? '<span class="right">✓</span>' : ''}</button>`).join('') + (PRESETS.some(p => p.id === id) ? '' : `<div class="item sel"><span class="grow"><b>Eigen lijst van de groep</b><small>${S.cfg.by ? 'ingesteld door ' + esc(S.cfg.by) : ''}</small></span><span class="right">✓</span></div>`);
+  if (!$('#v-apres').classList.contains('active') || shownPl === id) return;
+  shownPl = id;
+  $('#player').innerHTML = `<iframe title="Spotify-afspeellijst" src="https://open.spotify.com/embed/playlist/${encodeURIComponent(id)}" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
+}
+function setPlaylist(id) { S.cfg = { playlist: id, by: S.me.name, t: Date.now() }; store.set('cfg', S.cfg); send('cfg', S.cfg); renderPlayer(); toast('Afspeellijst ingesteld voor de groep'); }
+$('#presets').addEventListener('click', e => { const id = e.target.closest('[data-pl]')?.dataset.pl; if (id) setPlaylist(id); });
+$('#pl-save').onclick = () => { const m = $('#pl-input').value.match(/playlist[/:]([A-Za-z0-9]{10,40})/); if (!m) return toast('Dat is geen Spotify-playlistlink'); $('#pl-input').value = ''; setPlaylist(m[1]); };
+
+// ---------- groep & instellingen ----------
+const inviteUrl = () => `${location.origin}${location.pathname}#g=${S.code}`;
+function renderGroup() {
+  $('#in-name').value = S.me.name; $('#sw-share').checked = S.share; $('#sw-sim').checked = S.sim;
+  $('#colors').innerHTML = COLORS.map(c => `<button style="background:${c}" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" aria-label="kleur"></button>`).join('');
+  $('#code-show').textContent = S.code; $('#sub').textContent = 'Montafon · ' + S.code;
+  try { const q = window.qrcode(0, 'M'); q.addData(inviteUrl()); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { $('#qr').hidden = true; }
+  $('#btn-notif').hidden = !window.Notification || Notification.permission === 'granted';
+}
+$('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return; S.me.name = v; store.set('me', S.me); publishMe(true); };
+$('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
+$('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', S.share); publishMe(true); };
+$('#sw-sim').onchange = e => { S.sim = e.target.checked; store.set('sim', S.sim); S.pos = null; tr.last = null; startGeo(); renderSpeed(); toast(S.sim ? 'Testmodus aan: je skiet nu virtueel' : 'Testmodus uit'); };
+$('#btn-notif').onclick = async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Meldingen staan aan' : 'Meldingen zijn niet toegestaan'); renderGroup(); };
+$('#btn-copy').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('Link gekopieerd'); } catch { toast(inviteUrl()); } };
+$('#btn-share').onclick = async () => { const data = { title: 'Pistemaatjes', text: 'Doe mee met onze groep in Pistemaatjes (Montafon):', url: inviteUrl() }; if (navigator.share) navigator.share(data).catch(() => { }); else $('#btn-copy').click(); };
+$('#btn-leave').onclick = async () => {
+  // eigen gegevens bij de berichtendiensten wissen voordat je de groep verlaat
+  for (const c of clients) if (c.connected) c.publish(`${base}/m/${S.me.id}`, '', { retain: true, qos: 1 });
+  await new Promise(r => setTimeout(r, 700));
+  store.del('code'); store.del('rsvp'); try { history.replaceState(null, '', location.pathname + location.search); } catch { } location.reload();
+};
+$('#btn-wake').onclick = toggleWake;
+$('#btn-reset').onclick = () => { tr.reset(); store.set('stats', { day: today(), s: tr.snapshot() }); renderSpeed(); publishMe(true); toast('Dagteller op nul gezet'); };
+
+// ---------- installeren ----------
+let deferredInstall;
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function renderInstall() {
+  const el = $('#install'); if (standalone || store.get('noinstall', false)) return void (el.hidden = true);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (deferredInstall) { $('#install-text').textContent = 'Dan opent hij als een gewone app, ook zonder bereik.'; $('#install-go').hidden = false; }
+  else if (ios) $('#install-text').innerHTML = 'Open deze pagina in <b>Safari</b>, tik op de deel-knop <b>⬆️</b> onderaan en kies <b>"Zet op beginscherm"</b>.';
+  else $('#install-text').innerHTML = 'Tik in je browser op het menu <b>⋮</b> en kies <b>"App installeren"</b> of <b>"Toevoegen aan startscherm"</b>.';
+  el.hidden = false;
+}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; renderInstall(); });
+addEventListener('appinstalled', () => { $('#install').hidden = true; });
+$('#install-go').onclick = async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice.catch(() => { }); deferredInstall = null; $('#install').hidden = true; };
+$('#install-x').onclick = () => { store.set('noinstall', true); $('#install').hidden = true; };
+
+// ---------- navigatie ----------
+function show(v) {
+  $$('.view').forEach(x => x.classList.toggle('active', x.id === 'v-' + v));
+  $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  if (v === 'kaart') { initMap(); setTimeout(() => map?.invalidateSize(), 50); }
+  if (v === 'berg') loadWeather();
+  if (v === 'apres') renderPlayer();
+  if (v === 'groep') renderGroup();
+}
+$$('#tabs button').forEach(b => b.onclick = () => show(b.dataset.v));
+$('#btn-groep').onclick = () => show('groep');
+
+// ---------- start ----------
+async function start() {
+  store.set('me', S.me); store.set('code', S.code);
+  try { history.replaceState(null, '', location.pathname + location.search + '#g=' + S.code); } catch { }
+  S.group = await deriveGroup(S.code);
+  S.members.set(S.me.id, myState());
+  renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall();
+  connect(); startGeo();
+  navigator.getBattery?.().then(b => { const u = () => S.bat = Math.round(b.level * 100); u(); b.onlevelchange = u; }).catch(() => { });
+}
+async function boot() {
+  try { D = await fetch('data/montafon.json').then(r => r.json()); } catch { toast('Kaartgegevens konden niet geladen worden'); }
+  slopePois = D.pois.filter(p => p.s);
+  const hashCode = normCode((location.hash.match(/g=([^&]+)/) || [])[1]);
+  S.code = hashCode || store.get('code', null);
+  if (S.me?.name && S.code) return start();
+  const fresh = !S.code; if (fresh) S.code = 'gaschurn-' + randomId(12);
+  $('#ob-code').value = S.code; $('#ob-name').value = S.me?.name || '';
+  $('#ob-hint').textContent = fresh ? 'Dit is een nieuwe groep. Na Start kun je de anderen uitnodigen met een link of QR-code.' : 'Je bent uitgenodigd voor deze groep.';
+  $('#onboard').hidden = false;
+  $('#ob-go').onclick = () => {
+    const name = $('#ob-name').value.trim(), code = normCode($('#ob-code').value);
+    if (!name) return toast('Vul je naam in'); if (code.length < 12) return toast('De groepscode moet minstens 12 tekens hebben, anders is hij te raden');
+    audio();
+    S.me = { id: S.me?.id || randomId(10), name, color: S.me?.color || COLORS[Math.floor(Math.random() * COLORS.length)] }; S.code = code;
+    $('#onboard').hidden = true; start();
+  };
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
+boot();
+window.__pm = { S, tr }; // voor testen in de console
