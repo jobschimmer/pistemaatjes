@@ -1,5 +1,5 @@
 // Offline: app en kaartgegevens uit de cache als er geen bereik is. Eerst netwerk (kort), anders cache.
-const V = 'pm-v11', TILES = 'pm-tiles-v1';
+const V = 'pm-v12', TILES = 'pm-tiles-v1';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'route.js', 'data/montafon.json', 'data/relief.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
   'vendor/leaflet.css', 'vendor/leaflet.js', 'vendor/mqtt.min.js', 'vendor/qrcode.js', 'vendor/images/layers.png', 'vendor/images/layers-2x.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => Promise.allSettled(SHELL.map(u => c.add(u))))); });
@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   }));
 });
 self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: 'window' }).then(cs => cs[0] ? cs[0].focus() : self.clients.openWindow('./'))); });
-// Melding bij een alarm terwijl de app dicht is: het servertje maakt de telefoon wakker, de tekst halen we hier op.
+// Melding bij een alarm terwijl de app dicht is: de server maakt de telefoon wakker, de tekst halen we hier op.
 self.addEventListener('push', e => e.waitUntil((async () => {
   let n = { title: '🔔 Alarm van de groep', body: 'Tik om te kijken' };
   try {
