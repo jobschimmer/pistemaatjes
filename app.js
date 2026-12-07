@@ -173,6 +173,7 @@ function onFix(fix) {
   if (fixLog.length > 4000) fixLog.shift();
   store.set('stats', { day: today(), s: tr.snapshot() });
   renderSpeed(); publishMe(first); updateMeOnMap();
+  if (first && view === 'alarm') fitGroup();
   if (routeTarget && Date.now() - routeAt > 12000) drawRoute(false);
 }
 const geoOk = p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, speed: p.coords.speed, t: p.timestamp || Date.now() });
@@ -453,6 +454,7 @@ function updateMarkers() {
     mk.bindPopup(`<b>${esc(m.name)}</b><br>${fresh(m) ? '' : 'laatst gezien '}${fmtAgo(posAge(m))}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
   }
   for (const [id, mk] of markers) if (!ids.has(id)) { mk.remove(); markers.delete(id); }
+  if (view === 'alarm' && ids.size + (S.pos ? 1 : 0) > fitted) fitGroup();
 }
 function updateMeOnMap() {
   if (!map || !S.pos) return;
@@ -495,6 +497,15 @@ function drawRoute(fit) {
 $('#route').addEventListener('click', e => { if (e.target.closest('#route-x')) { routeTarget = null; drawRoute(); $('.legend').hidden = false; } });
 $('#map-me').onclick = () => S.pos ? map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 15)) : toast(S.geoErr || 'Nog geen GPS-positie');
 $('#map-groep').onclick = () => { const pts = [...others().filter(m => m.lat != null).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])]; pts.length ? map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }) : toast('Nog niemand met een locatie'); };
+let fitted = 0;
+function fitGroup() {
+  if (!map) return;
+  // alleen wie in het skigebied is: iemand die nog thuis of in het hotel ver weg zit, maakt de kaart niet onleesbaar klein
+  const inArea = p => p[0] > AREA[0][0] && p[0] < AREA[1][0] && p[1] > AREA[0][1] && p[1] < AREA[1][1];
+  const pts = [...others().filter(m => m.lat != null && recent(m)).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])].filter(inArea);
+  fitted = pts.length;
+  if (pts.length) map.fitBounds(pts, { padding: [45, 45], maxZoom: 15, animate: false }); else map.setView(HOME, 12, { animate: false });
+}
 $('#map-gebied').onclick = () => map.setView(HOME, 13);
 
 // ---------- berg: sneeuw & weer ----------
@@ -594,12 +605,17 @@ function show(v) {
   $$('.view').forEach(x => x.classList.toggle('active', x.id === 'v-' + v));
   $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.v === v));
   view = v; setGeoMode(v === 'snelheid' ? 'vol' : 'zuinig'); syncWake();
-  if (v === 'kaart') { initMap(); setTimeout(() => map?.invalidateSize(), 50); }
+  if (v === 'kaart' || v === 'alarm') { // één kaart: klein op het openingsscherm, groot op het kaartscherm
+    initMap(); const host = v === 'alarm' ? $('#home-map') : $('#v-kaart'), el = $('#map');
+    if (el.parentNode !== host) host.prepend(el);
+    setTimeout(() => { map?.invalidateSize(); if (v === 'alarm') fitGroup(); }, 60);
+  }
   if (v === 'berg') loadWeather();
   if (v === 'apres') renderPlayer();
   if (v === 'groep') renderGroup();
 }
 $$('#tabs button').forEach(b => b.onclick = () => show(b.dataset.v));
+$('#home-map-open').onclick = () => show('kaart');
 $('#btn-groep').onclick = () => show('groep');
 
 // ---------- start ----------
@@ -608,7 +624,7 @@ async function start() {
   S.group = await deriveGroup(S.code);
   S.members.set(S.me.id, myState());
   renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall();
-  connect(); startGeo(); syncPush();
+  connect(); startGeo(); syncPush(); show(view);
   navigator.getBattery?.().then(b => { const u = () => S.bat = Math.round(b.level * 100); u(); b.onlevelchange = u; }).catch(() => { });
 }
 async function boot() {

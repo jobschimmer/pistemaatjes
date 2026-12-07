@@ -221,3 +221,11 @@ button.item:active { transform: scale(.985); background: #f1f5fa; }
 /* iPhone, app op het beginscherm: vul het hele scherm, ook de strook onderaan */
 @media (display-mode: standalone) { html, body { height: 100vh; } }
 .legend span { display: inline-flex; align-items: center; white-space: nowrap; }
+
+/* openingsscherm: kaart bovenaan, alarmknoppen eronder */
+.home-map { position: relative; height: 40vh; min-height: 230px; margin: -14px -14px 14px; overflow: hidden; border-bottom: 1px solid var(--line); background: #dde7ee; }
+#home-map-open { position: absolute; right: 10px; bottom: 10px; z-index: 900; width: 46px; height: 46px; border-radius: 50%; border: 0; background: #fff; font-size: 22px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.home-map .leaflet-control-layers, .home-map .leaflet-control-attribution { display: none; }
+.alarm-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
+#v-alarm .alarm-btn { min-height: 104px; font-size: 17px; padding: 12px 6px; }
+#v-alarm .alarm-btn .em { font-size: 42px; }
