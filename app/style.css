@@ -215,7 +215,7 @@ button.item:active { transform: scale(.985); background: #f1f5fa; }
 
 /* reliëf onder de pistekaart */
 #map { background: #dde7ee; }
-.relief { filter: sepia(.5) hue-rotate(165deg) saturate(1.5) brightness(1.06); image-rendering: auto; }
+.relief { image-rendering: auto; }
 .l.route { background: none; height: 0; width: 18px; border-top: 4px dashed #e07b00; }
 .l.lift { background: none; height: 0; border-top: 2px dotted #333; }
 /* iPhone, app op het beginscherm: vul het hele scherm, ook de strook onderaan */
