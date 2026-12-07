@@ -394,7 +394,6 @@ $('#sh-send').onclick = () => {
   toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? SENT[draft.kind] : 'Verstuurd, maar er is nog niemand anders in de groep');
 };
 $$('.alarm-btn').forEach(b => b.onclick = () => openSheet(b.dataset.kind));
-$('#btn-hulp').onclick = () => openSheet('hulp');
 $('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (id === S.me.id) { if (S.pos) { routeTarget = null; show('kaart'); drawRoute(); $('.legend').hidden = false; map?.setView([S.pos.lat, S.pos.lon], 16); } } else if (m?.lat != null) showPlace(m, 16); });
 
 // ---------- kaart ----------
