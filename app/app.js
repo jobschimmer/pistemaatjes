@@ -1,3 +1,4 @@
+import { buildGraph, route, summary, minutes } from './route.js';
 import { haversine, bearing, compass, fmtDist, fmtAgo, SpeedTracker, deriveGroup, seal, open, nearest, mostCentral, randomId, normCode } from './lib.js';
 
 // ---------- hulpjes ----------
@@ -170,6 +171,7 @@ function onFix(fix) {
   if (fixLog.length > 4000) fixLog.shift();
   store.set('stats', { day: today(), s: tr.snapshot() });
   renderSpeed(); publishMe(first); updateMeOnMap();
+  if (routeTarget && Date.now() - routeAt > 12000) drawRoute(false);
 }
 const geoOk = p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, speed: p.coords.speed, t: p.timestamp || Date.now() });
 const geoFail = e => { S.geoErr = e.code === 1 ? 'Locatie is geweigerd. Sta locatie toe voor deze site in de instellingen van je browser en herlaad.' : 'Nog geen GPS-signaal. Ga naar buiten of wacht even.'; renderSpeed(); };
@@ -234,6 +236,17 @@ document.addEventListener('visibilitychange', () => {
   syncWake(); if (S.group) { startGeo(); publishMe(true); }
 });
 
+// ---------- route over de piste ----------
+let G; const routeCache = new Map();
+function routeTo(p) {
+  if (!S.pos || !p || p.lat == null || !D.pistes.length) return null;
+  try { G ??= buildGraph(D); } catch { return null; }
+  const key = [S.pos.lat, S.pos.lon, p.lat, p.lon].map(x => x.toFixed(4)).join();
+  if (!routeCache.has(key)) { if (routeCache.size > 60) routeCache.clear(); let r = null; try { r = route(G, [S.pos.lat, S.pos.lon], [p.lat, p.lon]); } catch { } routeCache.set(key, r); }
+  return routeCache.get(key);
+}
+const routeLine = r => r ? (r.steps.length ? `${summary(r)} · ±${minutes(r)} min` : 'vlakbij') : '';
+
 // ---------- leden ----------
 const others = () => [...S.members.values()].filter(m => m.id !== S.me.id);
 const posAge = m => Date.now() - (m.pt ?? m.t); // leeftijd van de positie, niet van het laatste bericht
@@ -255,7 +268,8 @@ function renderMembers() {
     const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : m.lat == null ? 'deelt geen locatie' : ok ? fmtAgo(posAge(m)) : 'laatst gezien ' + fmtAgo(posAge(m))];
     if (!mine && ok && m.spd > 1.5) bits.push(`${kmh(m.spd)} km/u`);
     if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
-    return `<button class="item ${ok ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
+    const rt = !mine && ok && r && r.d > 150 ? routeLine(routeTo(m)) : '';
+    return `<button class="item ${ok ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small>${rt ? `<small class="rt">🧭 ${esc(rt)}</small>` : ''}</span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
   }).join('');
   $('#alarm-hint').textContent = n < 2 ? 'Nog niemand anders hier. Deel de link in de groepsapp, dan verschijnen ze vanzelf.' : '';
   // klassement
@@ -279,9 +293,9 @@ function renderAlarm() {
   }).join('');
   const my = S.rsvp?.id === a.id ? S.rsvp.a : null;
   el.innerHTML = `<div class="card live ${a.kind}"><h3>${k.em} ${esc(k.call)} ${a.place ? 'bij ' + esc(a.place.n) : ''}</h3>
-    <div class="meta">${esc(a.from.name)} · ${whenText(a)}${placeRel(a) ? ' · ' + placeRel(a) : ''}</div>
+    <div class="meta">${esc(a.from.name)} · ${whenText(a)}${placeRel(a) ? ' · ' + placeRel(a) : ''}</div>${a.place && routeTo(a.place)?.steps.length ? `<div class="meta rt">🧭 ${esc(routeLine(routeTo(a.place)))}</div>` : ''}
     <div class="chips">${chips}</div>
-    <div class="row">${mine ? '<button class="btn ghost" data-act="cancel">Annuleer alarm</button>' : `<button class="btn ${my === 'ja' ? '' : 'ghost'}" data-act="ja">${my === 'ja' ? '✓ Ik kom eraan' : 'Ik kom eraan!'}</button><button class="btn ghost" data-act="nee">${my === 'nee' ? '✗ Nog één afdaling' : 'Nog één afdaling'}</button>`}${a.place ? '<button class="btn ghost" data-act="map">Kaart</button>' : ''}</div></div>`;
+    <div class="row">${mine ? '<button class="btn ghost" data-act="cancel">Annuleer alarm</button>' : `<button class="btn ${my === 'ja' ? '' : 'ghost'}" data-act="ja">${my === 'ja' ? '✓ Ik kom eraan' : 'Ik kom eraan!'}</button><button class="btn ghost" data-act="nee">${my === 'nee' ? '✗ Nog één afdaling' : 'Nog één afdaling'}</button>`}${a.place ? '<button class="btn ghost" data-act="map">Route</button>' : ''}</div></div>`;
   updateMeet();
 }
 setInterval(renderAlarm, 30000);
@@ -289,7 +303,7 @@ function answer(a) { S.rsvp = { id: S.alarm.id, a }; store.set('rsvp', S.rsvp); 
 $('#alarm-card').addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
   if (act === 'ja' || act === 'nee') answer(act);
-  if (act === 'map') showPlace(S.alarm.place);
+  if (act === 'map') showPlace(S.alarm.place, 15, S.alarm.place.n);
   if (act === 'cancel') { S.alarm = { ...S.alarm, cancelled: true, t: Date.now() }; send('alarm', S.alarm); renderAlarm(); toast('Alarm geannuleerd'); }
 });
 function maybeRing() {
@@ -302,7 +316,7 @@ function maybeRing() {
   $('#rg-title').textContent = a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : pick(CALLS[a.kind](a.from.name), a.id);
   $('#rg-place').textContent = a.place ? (a.kind === 'hulp' ? 'Locatie: ' : 'Bij ') + a.place.n : '';
   $('#rg-when').textContent = a.kind === 'hulp' ? '' : whenText(a);
-  $('#rg-dist').textContent = placeRel(a);
+  $('#rg-dist').textContent = [placeRel(a), a.place ? routeLine(routeTo(a.place)) : ''].filter(Boolean).join(' · ');
   $('#rg-yes').textContent = 'Ik kom eraan!';
   $('#rg-no').textContent = a.kind === 'hulp' ? 'Ik kan niet komen' : 'Nog één afdaling';
   $('#rg-map').hidden = !a.place;
@@ -314,7 +328,7 @@ function maybeRing() {
 function closeRing() { stopTune(); $('#ring').hidden = true; }
 $('#rg-yes').onclick = () => { closeRing(); answer('ja'); };
 $('#rg-no').onclick = () => { closeRing(); answer('nee'); };
-$('#rg-map').onclick = () => { closeRing(); showPlace(S.alarm.place); };
+$('#rg-map').onclick = () => { closeRing(); showPlace(S.alarm.place, 15, S.alarm.place.n); };
 
 // alarm samenstellen
 let draft;
@@ -360,7 +374,7 @@ $('#sh-send').onclick = () => {
 };
 $$('.alarm-btn').forEach(b => b.onclick = () => openSheet(b.dataset.kind));
 $('#btn-hulp').onclick = () => openSheet('hulp');
-$('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (m?.lat != null) showPlace(m, 16); else if (id === S.me.id && S.pos) showPlace(S.pos, 16); });
+$('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (id === S.me.id) { if (S.pos) { routeTarget = null; show('kaart'); drawRoute(); $('.legend').hidden = false; map?.setView([S.pos.lat, S.pos.lon], 16); } } else if (m?.lat != null) showPlace(m, 16); });
 
 // ---------- kaart ----------
 let map, markers = new Map(), meMarker, meAcc, meetMarker;
@@ -385,7 +399,7 @@ function initMap() {
   D.pois.forEach((p, i) => {
     if (!p.s) return;
     L.circleMarker([p.lat, p.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#7a3cc2', fillOpacity: 1 })
-      .bindPopup(() => `<b>${esc(p.n)}</b><br>${POI_KIND[p.k] || 'horeca'}${S.pos ? ' · ' + fmtDist(haversine([S.pos.lat, S.pos.lon], [p.lat, p.lon])) : ''}<div class="row"><button class="btn" data-poi="${i}" data-kind="koffie">☕</button><button class="btn" data-poi="${i}" data-kind="bier">🍺</button><button class="btn" data-poi="${i}" data-kind="lunch">🍽️</button></div>`).addTo(map);
+      .bindPopup(() => `<b>${esc(p.n)}</b><br>${POI_KIND[p.k] || 'horeca'}${S.pos ? ' · ' + fmtDist(haversine([S.pos.lat, S.pos.lon], [p.lat, p.lon])) : ''}<div class="row"><button class="btn" data-poi="${i}" data-kind="koffie">☕</button><button class="btn" data-poi="${i}" data-kind="bier">🍺</button><button class="btn" data-poi="${i}" data-kind="lunch">🍽️</button><button class="btn ghost" data-poi="${i}" data-kind="route">🧭</button></div>`).addTo(map);
   });
   // Pistenummers en hutnamen, alleen ingezoomd, zodat het overzicht rustig blijft.
   const labels = L.layerGroup(), longest = new Map();
@@ -395,7 +409,7 @@ function initMap() {
   for (const p of D.pois) if (p.s) L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl hut">${esc(p.n)}</span>` }) }).addTo(labels);
   const syncLabels = () => map.getZoom() >= 14 ? labels.addTo(map) : labels.remove();
   map.on('zoomend', syncLabels); syncLabels();
-  $('#map').addEventListener('click', e => { const b = e.target.closest('[data-poi]'); if (!b) return; const p = D.pois[+b.dataset.poi]; map.closePopup(); openSheet(b.dataset.kind, { n: p.n, lat: p.lat, lon: p.lon }); });
+  $('#map').addEventListener('click', e => { const b = e.target.closest('[data-poi]'); if (!b) return; const p = D.pois[+b.dataset.poi]; map.closePopup(); if (b.dataset.kind === 'route') showPlace(p, 15, p.n); else openSheet(b.dataset.kind, { n: p.n, lat: p.lat, lon: p.lon }); });
   updateMarkers(); updateMeOnMap(); updateMeet();
 }
 const mkIcon = (m, cls = '') => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="mk ${cls}" style="transform:translate(-50%,-19px);position:absolute">${av(m)}<span>${esc(m.name)}</span></div>` });
@@ -425,7 +439,32 @@ function updateMeet() {
   meetMarker = L.marker([a.place.lat, a.place.lon], { zIndexOffset: 900, icon: mkIcon({ name: a.place.n, color: '#fff' }, 'meet') }).addTo(map);
   meetMarker.getElement()?.querySelector('.av')?.replaceChildren(KINDS[a.kind].em);
 }
-function showPlace(p, z = 15) { show('kaart'); if (map && p) map.setView([p.lat, p.lon], Math.max(map.getZoom(), z)); }
+let routeTarget = null, routeLayer = null, routeAt = 0;
+function showPlace(p, z = 15, name) {
+  show('kaart'); if (!map || !p) return;
+  routeTarget = { get: typeof p.id === 'string' && S.members.has(p.id) ? () => S.members.get(p.id) : () => p, name: name || p.name || p.n || 'deze plek' };
+  if (!drawRoute(true)) map.setView([p.lat, p.lon], Math.max(map.getZoom(), z));
+}
+function drawRoute(fit) {
+  routeLayer?.remove(); routeLayer = null;
+  const el = $('#route'); if (!routeTarget || !map) { el.hidden = true; return false; }
+  const t = routeTarget.get(), r = t && routeTo(t); routeAt = Date.now();
+  const straight = t && S.pos ? fmtDist(haversine([S.pos.lat, S.pos.lon], [t.lat, t.lon])) : '';
+  let h = `<button id="route-x" aria-label="Sluit route">✕</button><h3>Naar ${esc(routeTarget.name)}</h3>`;
+  if (r && r.steps.length) {
+    const pts = [[S.pos.lat, S.pos.lon], ...r.coords, [t.lat, t.lon]];
+    routeLayer = L.layerGroup([L.polyline(pts, { color: '#fff', weight: 11, opacity: .95, interactive: false }), L.polyline(pts, { color: '#12b886', weight: 6, interactive: false })]).addTo(map);
+    if (fit) map.fitBounds(pts, { paddingTopLeft: [30, 70], paddingBottomRight: [30, 230], maxZoom: 16 });
+    h += `<p class="meta">±${minutes(r)} min · ${fmtDist(r.len)} · ${straight} hemelsbreed</p><ol>` + r.steps.map(s =>
+      s.kind === 'lift' ? `<li><span class="ic">🚡</span>Lift <b>${esc(s.label)}</b>${s.down ? ' naar beneden' : ''}</li>`
+        : s.kind === 'piste' ? `<li><span class="ic dot" style="background:${(DIFF[s.d] || DIFF.unknown)[0]}"></span><b>${esc(s.label[0].toUpperCase() + s.label.slice(1))}</b> <small>${(DIFF[s.d] || DIFF.unknown)[1]} · ${fmtDist(s.len)}</small></li>`
+          : `<li><span class="ic">🚶</span>Stukje lopen <small>${fmtDist(s.len)}</small></li>`).join('') + `<li><span class="ic">🏁</span>${esc(routeTarget.name)}</li></ol><p class="hint">De app weet niet welke liften en pistes open zijn. Tijden zijn een schatting.</p>`;
+  } else if (r) h += `<p class="meta">Vlakbij: ${straight}</p>`;
+  else h += `<p class="meta">${S.pos ? 'Geen route over de pistes gevonden. ' + straight + ' hemelsbreed.' : 'Nog geen GPS-positie, dus geen route.'}</p>`;
+  el.innerHTML = h; el.hidden = false; $('.legend').hidden = true;
+  return !!(r && r.steps.length);
+}
+$('#route').addEventListener('click', e => { if (e.target.closest('#route-x')) { routeTarget = null; drawRoute(); $('.legend').hidden = false; } });
 $('#map-me').onclick = () => S.pos ? map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 15)) : toast(S.geoErr || 'Nog geen GPS-positie');
 $('#map-groep').onclick = () => { const pts = [...others().filter(m => m.lat != null).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])]; pts.length ? map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }) : toast('Nog niemand met een locatie'); };
 $('#map-gebied').onclick = () => map.setView(HOME, 13);

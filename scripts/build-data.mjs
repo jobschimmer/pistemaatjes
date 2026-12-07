@@ -33,6 +33,18 @@ const pts = [];
 for (const p of pistes) for (const c of p.c) pts.push(c);
 for (const l of lifts) { pts.push(l.c[0]); pts.push(l.c.at(-1)); }
 for (const q of pois) { let m = 1e9; for (const c of pts) { if (Math.abs(c[0] - q.lat) > 0.004 || Math.abs(c[1] - q.lon) > 0.006) continue; const d = hav(c, [q.lat, q.lon]); if (d < m) m = d; } q.s = m <= 250 ? 1 : 0; }
+// Hoogte van begin, midden en eind per piste en lift (uit scripts/elevation.json, zie fetch-elevation.mjs)
+const eleFile = new URL('./elevation.json', import.meta.url);
+if (fs.existsSync(eleFile)) {
+  const ele = JSON.parse(fs.readFileSync(eleFile, 'utf8')), k = c => c[0] + ',' + c[1];
+  let miss = 0;
+  for (const w of [...pistes.filter(p => !p.a), ...lifts]) {
+    const h = [ele[k(w.c[0])], w.c.length > 2 ? ele[k(w.c[Math.floor(w.c.length / 2)])] : null, ele[k(w.c.at(-1))]];
+    if (h[0] == null || h[2] == null) { miss++; continue; }
+    w.h = h;
+  }
+  console.log('hoogtes ontbreken voor', miss, 'lijnen');
+}
 const out = { made: raw.osm3s.timestamp_osm_base, pistes, lifts, pois };
 fs.writeFileSync(process.argv[3], JSON.stringify(out));
 const tot = Object.values(km).reduce((a, b) => a + b, 0);
