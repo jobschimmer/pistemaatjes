@@ -412,13 +412,17 @@ function initMap() {
   map.attributionControl.setPrefix(false);
   // Twee achtergronden: een strakke pistekaart zonder tegels (werkt altijd, ook zonder bereik) en een bergkaart met reliëf.
   const TOPO = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
-  const relief = L.imageOverlay('data/relief.png', [[46.929869, 9.889755], [47.105186, 10.090256]], { pane: 'tilePane', className: 'relief', interactive: false });
+  const relief = L.imageOverlay('data/relief.png', [[46.929869, 9.889755], [47.105186, 10.090256]], { pane: 'tilePane', className: 'relief', interactive: false, zIndex: 2 });
   const piste = L.layerGroup([relief, ...VILLAGES.map(v => L.marker([v[1], v[2]], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl dorp">${v[0]}</span>` }) }))]);
   const topo = L.tileLayer(TOPO, { maxZoom: 17, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM · <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' });
   (store.get('base', 'piste') === 'topo' ? topo : piste).addTo(map);
   map.attributionControl.addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
   L.control.layers({ 'Pistekaart': piste, 'Bergkaart': topo }, null, { position: 'topright' }).addTo(map);
   map.on('baselayerchange', e => store.set('base', e.layer === topo ? 'topo' : 'piste'));
+  // Buiten het skigebied (thuis, onderweg) heeft de pistekaart geen ondergrond: daar een gewone kaart tonen.
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, crossOrigin: true });
+  const syncOutside = () => { const c = map.getCenter(), out = !(c.lat > AREA[0][0] && c.lat < AREA[1][0] && c.lng > AREA[0][1] && c.lng < AREA[1][1]); if (out && map.hasLayer(piste)) osm.addTo(map); else if (map.hasLayer(osm)) map.removeLayer(osm); };
+  map.on('moveend baselayerchange', syncOutside);
   for (const p of D.pistes) {
     const [col, label] = DIFF[p.d] || DIFF.unknown, title = `<b>${esc(p.n || 'Piste')}</b>${p.r ? ' · nr. ' + esc(p.r) : ''}<br>${label}`;
     if (p.a) L.polygon(p.c, { color: col, weight: 1, fillOpacity: .18, interactive: false }).addTo(map);
@@ -502,9 +506,11 @@ function fitGroup() {
   if (!map) return;
   // alleen wie in het skigebied is: iemand die nog thuis of in het hotel ver weg zit, maakt de kaart niet onleesbaar klein
   const inArea = p => p[0] > AREA[0][0] && p[0] < AREA[1][0] && p[1] > AREA[0][1] && p[1] < AREA[1][1];
-  const pts = [...others().filter(m => m.lat != null && recent(m)).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])].filter(inArea);
-  fitted = pts.length;
-  if (pts.length) map.fitBounds(pts, { padding: [45, 45], maxZoom: 15, animate: false }); else map.setView(HOME, 12, { animate: false });
+  const all = [...others().filter(m => m.lat != null && recent(m)).map(m => [m.lat, m.lon]), ...(S.pos ? [[S.pos.lat, S.pos.lon]] : [])], pts = all.filter(inArea);
+  fitted = all.length;
+  // niemand in het skigebied (thuis proberen, onderweg): dan gewoon tonen waar iedereen wel is
+  const show = pts.length ? pts : all;
+  if (show.length) map.fitBounds(show, { padding: [45, 45], maxZoom: 15, animate: false }); else map.setView(HOME, 12, { animate: false });
 }
 $('#map-gebied').onclick = () => map.setView(HOME, 13);
 
