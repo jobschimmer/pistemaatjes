@@ -76,7 +76,7 @@
     </div>
     <h2>Klassement van vandaag</h2>
     <div id="board" class="list"></div>
-    <p class="hint">De snelheidsmeter werkt alleen terwijl de app open staat met het scherm aan. Meetfouten van de GPS worden weggefilterd; een topsnelheid telt pas als hij drie metingen achter elkaar standhoudt.</p>
+    <p class="hint">Op dit scherm meet de app continu; op de andere schermen spaart hij de batterij met één meting per halve minuut. Laat dit scherm dus open staan voor een eerlijke topsnelheid. De snelheidsmeter werkt alleen terwijl de app open staat met het scherm aan. Meetfouten van de GPS worden weggefilterd; een topsnelheid telt pas als hij drie metingen achter elkaar standhoudt.</p>
   </section>
 
   <!-- BERG -->
@@ -86,6 +86,7 @@
     <p class="hint">Sneeuwhoogte en weer zijn modelschattingen van Open-Meteo voor Gaschurn (dal, 1000 m) en Nova (berg, 2000 m), niet de officiële meting van het skigebied.</p>
     <a class="btn wide" href="https://www.silvretta-montafon.at/de/schneebericht" target="_blank" rel="noopener">❄️ Officieel sneeuwbericht</a>
     <a class="btn wide ghost" href="https://www.silvretta-montafon.at/de/info-service/lift-info" target="_blank" rel="noopener">🚡 Welke liften en pistes zijn open?</a>
+    <a class="btn wide ghost" href="https://www.silvretta-montafon.at/de/aktivitaeten/ski-snowboard/interaktiver-pistenplan" target="_blank" rel="noopener">🗺️ Officiële pistekaart (panorama)</a>
     <h2>Webcams</h2>
     <div class="link-grid">
       <a class="btn ghost" href="https://silvretta-montafon.panomax.com/nova-stoba" target="_blank" rel="noopener">📷 Nova Stoba<small>2000 m</small></a>
@@ -129,8 +130,12 @@
     <div class="row"><button id="btn-share" class="btn">📤 Deel uitnodiging</button><button id="btn-copy" class="btn ghost">Kopieer link</button></div>
     <h2>Op je beginscherm zetten</h2>
     <p class="hint"><b>iPhone:</b> open in Safari → Deel-knop → "Zet op beginscherm".<br><b>Android:</b> open in Chrome → menu ⋮ → "Toevoegen aan startscherm".</p>
+    <h2>Kaart zonder bereik</h2>
+    <p class="hint">De pistekaart (pistes, liften, hutten) werkt altijd, ook zonder bereik. Wil je daar ook de bergkaart met reliëf bij, bewaar die dan vooraf op wifi (ongeveer 25 MB).</p>
+    <button id="btn-offline" class="btn ghost wide">⬇️ Bergkaart bewaren voor zonder bereik</button>
     <h2>Verbinding</h2>
     <p id="conn-detail" class="hint"></p>
+    <button id="btn-log" class="btn ghost wide">📋 Kopieer GPS-metingen (om de snelheidsmeter te verbeteren)</button>
     <button id="btn-leave" class="btn ghost wide">Wis mijn gegevens en begin opnieuw</button>
     <h2>Privacy &amp; veiligheid</h2>
     <p class="hint">Je locatie wordt alleen gedeeld terwijl de app open staat en de schakelaar hierboven aan staat. Alles wat de groep uitwisselt (locaties, alarmen, namen) wordt versleuteld verstuurd en na 48 uur bij de berichtendiensten gewist. Er is geen account en geen eigen server. <b>Er is geen groepscode: iedereen die het adres van deze app kent, kan meedoen en meekijken.</b> Deel het adres alleen met de groep. Zie je een onbekende naam in de lijst, zet dan "Mijn locatie delen" uit.</p>

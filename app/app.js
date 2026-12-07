@@ -43,6 +43,8 @@ const PRESETS = [
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
 // Eén vaste groep voor iedereen die de app opent: geen code nodig. Een link met #g=… geeft nog wel een aparte, besloten groep.
 const DEFAULT_GROUP = 'pistemaatjes-montafon-2026';
+const VILLAGES = [['Gaschurn', 46.985, 10.027], ['St. Gallenkirch', 47.021, 9.974], ['Schruns', 47.079, 9.919]];
+const AREA = [[46.94, 9.905], [47.095, 10.075]];
 const HOME = [46.985, 9.992];
 
 // ---------- toestand ----------
@@ -91,7 +93,7 @@ function cleanMember(o) {
   const lat = num(o.lat), lon = num(o.lon), pos = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   return { id: o.id, name: str(o.name, 16).trim() || '?', color: okColor(o.color), t: o.t, day: str(o.day, 10), max: Math.min(Math.max(num(o.max) ?? 0, 0), 42), dist: Math.max(num(o.dist) ?? 0, 0), vert: Math.max(num(o.vert) ?? 0, 0), bat: num(o.bat),
     rsvp: o.rsvp && okId(o.rsvp.id) && ['ja', 'nee'].includes(o.rsvp.a) ? { id: o.rsvp.id, a: o.rsvp.a } : null,
-    lat: pos ? lat : null, lon: pos ? lon : null, alt: num(o.alt), acc: num(o.acc), spd: Math.min(Math.max(num(o.spd) ?? 0, 0), 42) };
+    lat: pos ? lat : null, lon: pos ? lon : null, pt: num(o.pt), alt: num(o.alt), acc: num(o.acc), spd: Math.min(Math.max(num(o.spd) ?? 0, 0), 42) };
 }
 function cleanAlarm(o) {
   if (!o || !Object.hasOwn(KINDS, o.kind) || !okId(o.id) || !okTime(o.t) || num(o.at) == null || !o.from || !okId(o.from.id)) return null;
@@ -159,23 +161,32 @@ function publishMe(force) {
 setInterval(() => publishMe(false), 15000);
 
 // ---------- locatie & snelheid ----------
-let watchId, simT;
+let watchId, simT, ecoT, geoMode = 'zuinig';
+const fixLog = []; // laatste metingen, alleen in het geheugen, om het snelheidsfilter te kunnen bijstellen
 function onFix(fix) {
   const first = !S.pos;
-  S.geoErr = null; S.pos = fix; tr.add(fix);
+  S.geoErr = null; S.pos = fix; const res = tr.add(fix);
+  fixLog.push([Math.round(fix.t / 1000), r5(fix.lat), r5(fix.lon), fix.alt == null ? '' : Math.round(fix.alt), Math.round(fix.acc), fix.speed == null ? '' : fix.speed.toFixed(1), res.ok ? 'ok' : res.why]);
+  if (fixLog.length > 4000) fixLog.shift();
   store.set('stats', { day: today(), s: tr.snapshot() });
   renderSpeed(); publishMe(first); updateMeOnMap();
 }
+const geoOk = p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, speed: p.coords.speed, t: p.timestamp || Date.now() });
+const geoFail = e => { S.geoErr = e.code === 1 ? 'Locatie is geweigerd. Sta locatie toe voor deze site in de instellingen van je browser en herlaad.' : 'Nog geen GPS-signaal. Ga naar buiten of wacht even.'; renderSpeed(); };
+// Twee standen om de batterij te sparen: 'vol' (continu, alleen op het snelheidsscherm) en
+// 'zuinig' (één meting per 30 seconden; daartussen kan de GPS-chip uit).
 function startGeo() {
   stopGeo();
   if (S.sim) return startSim();
   if (!navigator.geolocation || !isSecureContext) { S.geoErr = 'Locatie werkt alleen via een beveiligde (https) link.'; return renderSpeed(); }
-  watchId = navigator.geolocation.watchPosition(
-    p => onFix({ lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, speed: p.coords.speed, t: p.timestamp || Date.now() }),
-    e => { S.geoErr = e.code === 1 ? 'Locatie is geweigerd. Sta locatie toe voor deze site in de instellingen van je browser en herlaad.' : 'Nog geen GPS-signaal. Ga naar buiten of wacht even.'; renderSpeed(); },
-    { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  if (geoMode === 'vol') watchId = navigator.geolocation.watchPosition(geoOk, geoFail, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  else {
+    const once = () => { if (document.visibilityState === 'visible') navigator.geolocation.getCurrentPosition(geoOk, geoFail, { enableHighAccuracy: true, maximumAge: 10000, timeout: 25000 }); };
+    once(); ecoT = setInterval(once, 30000);
+  }
 }
-function stopGeo() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; clearInterval(simT); simT = null; }
+function setGeoMode(m) { if (m === geoMode) return; geoMode = m; if (S.group) startGeo(); }
+function stopGeo() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; clearInterval(simT); simT = null; clearInterval(ecoT); ecoT = null; }
 function startSim() {
   const len = c => c.slice(1).reduce((s, p, i) => s + haversine(c[i], p), 0);
   const cand = D.pistes.filter(p => !p.a && p.c.length > 10).map(p => ({ p, l: len(p.c) })).filter(x => x.l > 1200).sort((a, b) => b.l - a.l).slice(0, 24);
@@ -209,15 +220,25 @@ async function toggleWake() {
   if (wake) { await wake.release().catch(() => { }); wake = null; }
   else try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { if (document.visibilityState === 'visible') return; }); } catch { toast('Dit toestel kan het scherm niet aan houden'); }
   $('#btn-wake').textContent = wake ? '🔆 Scherm blijft aan ✓' : '🔆 Scherm aan houden';
+  $('#btn-wake').classList.toggle('ghost', !wake);
   store.set('wake', !!wake);
 }
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible') { if (store.get('wake', false) && navigator.wakeLock) try { wake = await navigator.wakeLock.request('screen'); } catch { } publishMe(true); }
+let view = 'alarm';
+async function syncWake() {
+  const want = view === 'snelheid' && store.get('wake', false) && document.visibilityState === 'visible';
+  if (want && !wake && navigator.wakeLock) try { wake = await navigator.wakeLock.request('screen'); } catch { }
+  if (!want && wake) { await wake.release().catch(() => { }); wake = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  syncWake(); if (S.group) { startGeo(); publishMe(true); }
 });
 
 // ---------- leden ----------
 const others = () => [...S.members.values()].filter(m => m.id !== S.me.id);
-const fresh = m => Date.now() - m.t < 5 * 60000;
+const posAge = m => Date.now() - (m.pt ?? m.t); // leeftijd van de positie, niet van het laatste bericht
+const fresh = m => posAge(m) < 5 * 60000;
+const recent = m => m.id === S.me.id || Date.now() - m.t < 864e5; // wie een dag stil is, verdwijnt uit de lijst
 const initials = n => esc((n || '?').trim().slice(0, 2).toUpperCase());
 const av = m => `<span class="av" style="background:${esc(m.color || '#555')}">${initials(m.name)}</span>`;
 function relTo(m) {
@@ -225,33 +246,16 @@ function relTo(m) {
   const a = [S.pos.lat, S.pos.lon], b = [m.lat, m.lon];
   return { d: haversine(a, b), dir: compass(bearing(a, b)), dh: (m.alt != null && S.pos.alt != null) ? Math.round(m.alt - S.pos.alt) : null };
 }
-// Omschrijving van een plek: bij een hut, op een piste of bij een lift.
-function whereIs(lat, lon) {
-  const p = [lat, lon], near = (c, max) => { let m = max; for (const q of c) { if (Math.abs(q[0] - lat) > .003 || Math.abs(q[1] - lon) > .004) continue; const d = haversine(p, q); if (d < m) m = d; } return m; };
-  let best = null, bd = 120;
-  for (const h of D.pois) { const d = haversine(p, [h.lat, h.lon]); if (d < bd) { bd = d; best = h; } }
-  if (best) return 'bij ' + best.n;
-  bd = 90;
-  for (const s of D.pistes) { if (s.a || !(s.n || s.r)) continue; const d = near(s.c, bd); if (d < bd) { bd = d; best = s; } }
-  if (best) return `op piste ${best.n || best.r} (${(DIFF[best.d] || DIFF.unknown)[1]})`;
-  bd = 90;
-  for (const l of D.lifts) { if (!l.n) continue; const d = near(l.c, bd); if (d < bd) { bd = d; best = l; } }
-  if (best) return 'bij lift ' + best.n;
-  return null;
-}
 function renderMembers() {
-  const all = [...S.members.values()].sort((a, b) => (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name)));
+  const all = [...S.members.values()].filter(recent).sort((a, b) => (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name)));
   const n = all.length;
   $('#groep-count').textContent = n > 1 ? `${n} maatjes` : 'Groep';
   $('#member-list').innerHTML = all.map(m => {
-    const mine = m.id === S.me.id, r = mine ? null : relTo(m);
-    const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : (m.lat == null ? 'deelt geen locatie' : fmtAgo(Date.now() - m.t))];
-    const spot = mine ? (S.pos && whereIs(S.pos.lat, S.pos.lon)) : (m.lat != null && whereIs(m.lat, m.lon));
-    if (spot) bits.unshift(spot); else if (m.alt != null && m.lat != null) bits.unshift(`op ${m.alt} m`);
-    if (mine && spot && S.share) bits.pop();
-    if (!mine && m.spd > 1.5 && fresh(m)) bits.push(`${kmh(m.spd)} km/u`);
+    const mine = m.id === S.me.id, r = mine ? null : relTo(m), ok = mine || fresh(m);
+    const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : m.lat == null ? 'deelt geen locatie' : ok ? fmtAgo(posAge(m)) : 'laatst gezien ' + fmtAgo(posAge(m))];
+    if (!mine && ok && m.spd > 1.5) bits.push(`${kmh(m.spd)} km/u`);
     if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
-    return `<button class="item ${fresh(m) || mine ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
+    return `<button class="item ${ok ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
   }).join('');
   $('#alarm-hint').textContent = n < 2 ? 'Nog niemand anders hier. Deel de link in de groepsapp, dan verschijnen ze vanzelf.' : '';
   // klassement
@@ -269,7 +273,7 @@ function renderAlarm() {
   const a = S.alarm, el = $('#alarm-card');
   if (!alarmLive(a)) { el.innerHTML = ''; updateMeet(); return; }
   const k = KINDS[a.kind], mine = a.from.id === S.me.id;
-  const chips = [...S.members.values()].filter(m => m.id !== a.from.id).map(m => {
+  const chips = [...S.members.values()].filter(recent).filter(m => m.id !== a.from.id).map(m => {
     const ans = m.rsvp?.id === a.id ? m.rsvp.a : null;
     return `<span class="chip ${ans || ''}">${ans === 'ja' ? '✓' : ans === 'nee' ? '✗' : '…'} ${esc(m.name)}</span>`;
   }).join('');
@@ -364,9 +368,14 @@ function initMap() {
   if (map || !window.L) return;
   map = L.map('map', { preferCanvas: true, zoomControl: false, attributionControl: true }).setView(HOME, 13);
   map.attributionControl.setPrefix(false);
-  const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM · <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' }).addTo(map);
-  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
-  L.control.layers({ 'Bergkaart': topo, 'Standaard': osm }, null, { position: 'topright' }).addTo(map);
+  // Twee achtergronden: een strakke pistekaart zonder tegels (werkt altijd, ook zonder bereik) en een bergkaart met reliëf.
+  const TOPO = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
+  const piste = L.layerGroup(VILLAGES.map(v => L.marker([v[1], v[2]], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl dorp">${v[0]}</span>` }) })));
+  const topo = L.tileLayer(TOPO, { maxZoom: 17, crossOrigin: true, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM · <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' });
+  (store.get('base', 'piste') === 'topo' ? topo : piste).addTo(map);
+  map.attributionControl.addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+  L.control.layers({ 'Pistekaart': piste, 'Bergkaart': topo }, null, { position: 'topright' }).addTo(map);
+  map.on('baselayerchange', e => store.set('base', e.layer === topo ? 'topo' : 'piste'));
   for (const p of D.pistes) {
     const [col, label] = DIFF[p.d] || DIFF.unknown, title = `<b>${esc(p.n || 'Piste')}</b>${p.r ? ' · nr. ' + esc(p.r) : ''}<br>${label}`;
     if (p.a) L.polygon(p.c, { color: col, weight: 1, fillOpacity: .18, interactive: false }).addTo(map);
@@ -378,6 +387,14 @@ function initMap() {
     L.circleMarker([p.lat, p.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#7a3cc2', fillOpacity: 1 })
       .bindPopup(() => `<b>${esc(p.n)}</b><br>${POI_KIND[p.k] || 'horeca'}${S.pos ? ' · ' + fmtDist(haversine([S.pos.lat, S.pos.lon], [p.lat, p.lon])) : ''}<div class="row"><button class="btn" data-poi="${i}" data-kind="koffie">☕</button><button class="btn" data-poi="${i}" data-kind="bier">🍺</button><button class="btn" data-poi="${i}" data-kind="lunch">🍽️</button></div>`).addTo(map);
   });
+  // Pistenummers en hutnamen, alleen ingezoomd, zodat het overzicht rustig blijft.
+  const labels = L.layerGroup(), longest = new Map();
+  const plen = c => c.slice(1).reduce((s, q, i) => s + haversine(c[i], q), 0);
+  for (const p of D.pistes) { if (p.a || !p.r || p.r.length > 4) continue; const l = plen(p.c), o = longest.get(p.r); if (!o || l > o.l) longest.set(p.r, { p, l }); }
+  for (const { p } of longest.values()) L.marker(p.c[Math.floor(p.c.length / 2)], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl nr" style="background:${(DIFF[p.d] || DIFF.unknown)[0]}">${esc(p.r)}</span>` }) }).addTo(labels);
+  for (const p of D.pois) if (p.s) L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="lbl hut">${esc(p.n)}</span>` }) }).addTo(labels);
+  const syncLabels = () => map.getZoom() >= 14 ? labels.addTo(map) : labels.remove();
+  map.on('zoomend', syncLabels); syncLabels();
   $('#map').addEventListener('click', e => { const b = e.target.closest('[data-poi]'); if (!b) return; const p = D.pois[+b.dataset.poi]; map.closePopup(); openSheet(b.dataset.kind, { n: p.n, lat: p.lat, lon: p.lon }); });
   updateMarkers(); updateMeOnMap(); updateMeet();
 }
@@ -386,12 +403,12 @@ function updateMarkers() {
   if (!map) return;
   const ids = new Set();
   for (const m of others()) {
-    if (m.lat == null) continue; ids.add(m.id);
+    if (m.lat == null || !recent(m)) continue; ids.add(m.id);
     let mk = markers.get(m.id);
     if (!mk) { mk = L.marker([m.lat, m.lon], { zIndexOffset: 500 }).addTo(map); markers.set(m.id, mk); }
     mk.setLatLng([m.lat, m.lon]).setIcon(mkIcon(m, fresh(m) ? '' : 'stale'));
     const r = relTo(m);
-    mk.bindPopup(`<b>${esc(m.name)}</b><br>${fmtAgo(Date.now() - m.t)}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
+    mk.bindPopup(`<b>${esc(m.name)}</b><br>${fresh(m) ? '' : 'laatst gezien '}${fmtAgo(posAge(m))}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
   }
   for (const [id, mk] of markers) if (!ids.has(id)) { mk.remove(); markers.delete(id); }
 }
@@ -469,6 +486,24 @@ $('#btn-leave').onclick = async () => {
   store.del('me'); store.del('rsvp'); store.del('stats'); location.reload();
 };
 $('#btn-wake').onclick = toggleWake;
+$('#btn-offline').onclick = async e => {
+  const btn = e.currentTarget;
+  if (!navigator.serviceWorker?.controller) return toast('Open de app eerst opnieuw; dan kan de kaart bewaard worden');
+  const tiles = [], rad = Math.PI / 180;
+  for (let z = 12; z <= 15; z++) {
+    const X = lon => Math.floor((lon + 180) / 360 * 2 ** z), Y = lat => Math.floor((1 - Math.log(Math.tan(lat * rad) + 1 / Math.cos(lat * rad)) / Math.PI) / 2 * 2 ** z);
+    for (let x = X(AREA[0][1]); x <= X(AREA[1][1]); x++) for (let y = Y(AREA[1][0]); y <= Y(AREA[0][0]); y++) tiles.push(`https://${'abc'[Math.abs(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`);
+  }
+  btn.disabled = true; let done = 0, fail = 0;
+  const next = async () => { while (tiles.length) { const u = tiles.pop(); try { const r = await fetch(u, { mode: 'cors' }); if (!r.ok) fail++; } catch { fail++; } done++; if (done % 10 === 0) btn.textContent = `Bezig… ${done} kaartdelen`; } };
+  await Promise.all([next(), next(), next()]);
+  btn.disabled = false; btn.textContent = fail ? `⬇️ Bergkaart bewaren (${fail} mislukt, probeer opnieuw)` : '✓ Bergkaart bewaard voor zonder bereik';
+};
+$('#btn-log').onclick = async () => {
+  if (!fixLog.length) return toast('Nog geen metingen in deze sessie');
+  const csv = 'tijd,lat,lon,hoogte,nauwkeurigheid,snelheid_ms,filter\n' + fixLog.map(r => r.join(',')).join('\n');
+  try { await navigator.clipboard.writeText(csv); toast(`${fixLog.length} metingen gekopieerd`); } catch { toast('Kopiëren lukte niet'); }
+};
 $('#btn-reset').onclick = () => { tr.reset(); store.set('stats', { day: today(), s: tr.snapshot() }); renderSpeed(); publishMe(true); toast('Dagteller op nul gezet'); };
 
 // ---------- installeren ----------
@@ -491,6 +526,7 @@ $('#install-x').onclick = () => { store.set('noinstall', true); $('#install').hi
 function show(v) {
   $$('.view').forEach(x => x.classList.toggle('active', x.id === 'v-' + v));
   $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  view = v; setGeoMode(v === 'snelheid' ? 'vol' : 'zuinig'); syncWake();
   if (v === 'kaart') { initMap(); setTimeout(() => map?.invalidateSize(), 50); }
   if (v === 'berg') loadWeather();
   if (v === 'apres') renderPlayer();

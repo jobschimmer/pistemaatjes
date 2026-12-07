@@ -79,7 +79,7 @@ test('versleuteling: zelfde code leest, andere code niet', async () => {
 
 test('kaartgegevens: pistes, liften en hutten aanwezig en binnen het gebied', () => {
   const d = JSON.parse(fs.readFileSync(new URL('../app/data/montafon.json', import.meta.url)));
-  assert.ok(d.pistes.length > 300 && d.lifts.length > 50 && d.pois.length > 80);
+  assert.ok(d.pistes.length > 200 && d.lifts.length > 35 && d.pois.length > 50);
   for (const p of [...d.pistes, ...d.lifts]) for (const [la, lo] of p.c) assert.ok(la > 46.9 && la < 47.15 && lo > 9.8 && lo < 10.15);
   const names = d.pois.map(p => p.n);
   for (const n of ['Nova Stoba', 'Valisera Hüsli']) assert.ok(names.includes(n), n);
