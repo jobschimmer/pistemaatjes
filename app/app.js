@@ -41,8 +41,8 @@ const PRESETS = [
   { id: '0zSPVKee5GhXMVw13r4Bbx', n: 'Après Ski Österreich 🇦🇹', by: 'Micky Rouvroye · alleen Duitstalig' },
   { id: '3Vuj6No7f29GhoMPB2dVpl', n: 'Après Ski Party 2026 · EDM', by: 'Electronic Future' },
 ];
-// Adres van het meldingen-servertje (zie push/worker.js). Leeg = meldingen alleen als de app open staat.
-const PUSH_URL = '';
+// Adres van de meldingenserver (zie push/worker.js). Leeg = meldingen alleen als de app open staat.
+const PUSH_URL = 'https://pistemaatjes-push.pistemaatjes-d09.workers.dev';
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
 // Eén vaste groep voor iedereen die de app opent: geen code nodig. Een link met #g=… geeft nog wel een aparte, besloten groep.
 const DEFAULT_GROUP = 'pistemaatjes-montafon-2026';
@@ -488,7 +488,7 @@ function drawRoute(fit) {
     h += `<p class="meta">±${minutes(r)} min · ${fmtDist(r.len)} · ${straight} hemelsbreed</p><ol>` + r.steps.map(s =>
       s.kind === 'lift' ? `<li><span class="ic">🚡</span>Lift <b>${esc(s.label)}</b>${s.down ? ' naar beneden' : ''}</li>`
         : s.kind === 'piste' ? `<li><span class="ic dot" style="background:${(DIFF[s.d] || DIFF.unknown)[0]}"></span><b>${esc(s.label[0].toUpperCase() + s.label.slice(1))}</b> <small>${(DIFF[s.d] || DIFF.unknown)[1]} · ${fmtDist(s.len)}</small></li>`
-          : `<li><span class="ic">🚶</span>Stukje lopen <small>${fmtDist(s.len)}</small></li>`).join('') + `<li><span class="ic">🏁</span>${esc(routeTarget.name)}</li></ol><p class="hint">De app weet niet welke liften en pistes open zijn. Tijden zijn een schatting.</p>`;
+          : `<li><span class="ic">🚶</span>Lopen <small>${fmtDist(s.len)}</small></li>`).join('') + `<li><span class="ic">🏁</span>${esc(routeTarget.name)}</li></ol><p class="hint">De app weet niet welke liften en pistes open zijn. Tijden zijn een schatting.</p>`;
   } else if (r) h += `<p class="meta">Vlakbij: ${straight}</p>`;
   else h += `<p class="meta">${S.pos ? 'Geen route over de pistes gevonden. ' + straight + ' hemelsbreed.' : 'Nog geen GPS-positie, dus geen route.'}</p>`;
   el.innerHTML = h; el.hidden = false; $('.legend').hidden = true;

@@ -1,4 +1,4 @@
-// Pistemaatjes meldingen: klein servertje (Cloudflare Worker) dat telefoons wakker maakt bij een alarm.
+// Pistemaatjes meldingen: kleine server (Cloudflare Worker) die telefoons wakker maakt bij een alarm.
 // Het bewaart per groep alleen: de push-adressen van de telefoons en de tekst van het laatste alarm (2 uur).
 // Geen locaties. De sleutel waarmee het zich bij Apple/Google meldt maakt het zelf aan en verlaat de server niet.
 const ORIGINS = ['https://ski.metmooienel.nl', 'http://localhost:4173'];

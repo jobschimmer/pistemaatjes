@@ -5,4 +5,4 @@ workers_dev = true
 
 [[kv_namespaces]]
 binding = "PUSH"
-id = "VUL_HIER_HET_KV_ID_IN"
+id = "32ccd7c5c01243ebaa9063965df2d8ec"
