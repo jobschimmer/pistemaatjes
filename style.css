@@ -149,3 +149,12 @@ button.item { border-width: 2px; }
 .legend { top: 8px; bottom: auto; right: 64px; z-index: 900; }
 .map-btns { bottom: 34px; z-index: 900; }
 .leaflet-control-attribution { font-size: 10.5px; }
+
+.alarm-grid { grid-template-columns: 1fr; gap: 14px; }
+.alarm-btn { min-height: 150px; font-size: 22px; }
+.alarm-btn .em { font-size: 64px; }
+.spd-label { text-align: center; font-weight: 700; font-size: 19px; min-height: 27px; margin: 6px 0 0; }
+
+[hidden] { display: none !important; }
+#install { margin-top: 18px; }
+#install h3 { font-size: 17px; }

@@ -26,21 +26,19 @@
 <main>
   <!-- ALARM -->
   <section id="v-alarm" class="view active">
+    <div id="alarm-card"></div>
+    <div class="alarm-grid">
+      <button class="alarm-btn koffie" data-kind="koffie"><span class="em">☕</span><b>Koffie-alarm</b></button>
+      <button class="alarm-btn bier" data-kind="bier"><span class="em">🍺</span><b>Weißbier-alarm</b></button>
+    </div>
+    <h2>Waar is iedereen?</h2>
+    <div id="member-list" class="list"></div>
+    <p id="alarm-hint" class="hint"></p>
     <div id="install" class="card" hidden>
       <h3>📲 Zet de app op je beginscherm</h3>
       <p id="install-text" class="meta"></p>
       <div class="row"><button id="install-go" class="btn" hidden>Installeer</button><button id="install-x" class="btn ghost">Niet nu</button></div>
     </div>
-    <div id="alarm-card"></div>
-    <div class="alarm-grid">
-      <button class="alarm-btn koffie" data-kind="koffie"><span class="em">☕</span><b>Koffie-alarm</b></button>
-      <button class="alarm-btn bier" data-kind="bier"><span class="em">🍺</span><b>Weißbier-alarm</b></button>
-      <button class="alarm-btn lunch" data-kind="lunch"><span class="em">🍽️</span><b>Lunch</b></button>
-      <button class="alarm-btn hulp" data-kind="hulp"><span class="em">🆘</span><b>Hulp nodig</b></button>
-    </div>
-    <h2>Waar is iedereen?</h2>
-    <div id="member-list" class="list"></div>
-    <p id="alarm-hint" class="hint"></p>
   </section>
 
   <!-- KAART -->
@@ -64,6 +62,7 @@
       </svg>
       <div class="g-num"><b id="spd">0</b><span>km/u</span></div>
     </div>
+    <p id="spd-label" class="spd-label"></p>
     <p id="gps-status" class="hint center">Wacht op GPS…</p>
     <div class="stats">
       <div><small>Top vandaag</small><b id="st-max">0</b><i>km/u</i></div>
@@ -94,7 +93,8 @@
       <a class="btn ghost" href="https://silvretta-montafon.panomax.com/panoramabahn" target="_blank" rel="noopener">📷 Panorama Bahn<small>2375 m</small></a>
       <a class="btn ghost" href="https://www.silvretta-montafon.at/de/webcams" target="_blank" rel="noopener">📷 Alle webcams<small>overzicht</small></a>
     </div>
-    <h2>Noodnummers</h2>
+    <h2>Hulp nodig?</h2>
+    <button id="btn-hulp" class="btn danger wide">🆘 Alarmeer de groep met mijn locatie</button>
     <div class="link-grid">
       <a class="btn danger" href="tel:140">⛑️ Bergrettung<small>140</small></a>
       <a class="btn danger" href="tel:112">🚑 Europees noodnummer<small>112</small></a>
@@ -123,7 +123,7 @@
     <label class="switch"><input id="sw-sim" type="checkbox"><span>Testmodus: gesimuleerde afdaling (om thuis te proberen)</span></label>
     <button id="btn-notif" class="btn ghost wide">🔔 Meldingen toestaan</button>
     <h2>Groep uitnodigen</h2>
-    <p class="hint">Laat de anderen deze code scannen of stuur de link. Wie de link heeft, zit in de groep.</p>
+    <p class="hint">Laat de anderen deze QR-code scannen of stuur het adres. Naam invullen en klaar.</p>
     <div id="qr" class="qr"></div>
     <div class="code" id="code-show"></div>
     <div class="row"><button id="btn-share" class="btn">📤 Deel uitnodiging</button><button id="btn-copy" class="btn ghost">Kopieer link</button></div>
@@ -131,9 +131,9 @@
     <p class="hint"><b>iPhone:</b> open in Safari → Deel-knop → "Zet op beginscherm".<br><b>Android:</b> open in Chrome → menu ⋮ → "Toevoegen aan startscherm".</p>
     <h2>Verbinding</h2>
     <p id="conn-detail" class="hint"></p>
-    <button id="btn-leave" class="btn ghost wide">Andere groep kiezen</button>
+    <button id="btn-leave" class="btn ghost wide">Wis mijn gegevens en begin opnieuw</button>
     <h2>Privacy &amp; veiligheid</h2>
-    <p class="hint">Je locatie wordt alleen gedeeld terwijl de app open staat en de schakelaar hierboven aan staat. Alles wat de groep uitwisselt (locaties, alarmen, namen) wordt op je telefoon versleuteld met de groepscode; de berichtendiensten ertussen zien alleen onleesbare gegevens, en die worden daar na 48 uur gewist. Er is geen account en geen eigen server. <b>Wie de uitnodigingslink heeft, kan meekijken:</b> deel hem alleen met de groep en niet op openbare plekken.</p>
+    <p class="hint">Je locatie wordt alleen gedeeld terwijl de app open staat en de schakelaar hierboven aan staat. Alles wat de groep uitwisselt (locaties, alarmen, namen) wordt versleuteld verstuurd en na 48 uur bij de berichtendiensten gewist. Er is geen account en geen eigen server. <b>Er is geen groepscode: iedereen die het adres van deze app kent, kan meedoen en meekijken.</b> Deel het adres alleen met de groep. Zie je een onbekende naam in de lijst, zet dan "Mijn locatie delen" uit.</p>
     <p class="hint">Kaartgegevens © OpenStreetMap-bijdragers (ODbL).</p>
   </section>
 </main>
@@ -163,8 +163,8 @@
     <p id="rg-place" class="ring-place"></p>
     <p id="rg-when"></p>
     <p id="rg-dist" class="ring-dist"></p>
-    <button id="rg-yes" class="btn big wide">Ik kom!</button>
-    <div class="row"><button id="rg-no" class="btn ghost">Sla over</button><button id="rg-map" class="btn ghost">Toon op kaart</button></div>
+    <button id="rg-yes" class="btn big wide">Ik kom eraan!</button>
+    <div class="row"><button id="rg-no" class="btn ghost">Nog één afdaling</button><button id="rg-map" class="btn ghost">Toon op kaart</button></div>
   </div>
 </div>
 
@@ -173,10 +173,8 @@
   <div class="sheet">
     <div class="ring-em">⛷️</div>
     <h1>Pistemaatjes</h1>
-    <p>Pistekaart, elkaars locatie, koffie- en Weißbier-alarm, snelheidsmeter en de après-ski lijst voor jullie groep in Gaschurn.</p>
+    <p>Zie waar iedereen is, roep de groep bij elkaar voor koffie of Weißbier, en ontdek wie er echt het hardst gaat.</p>
     <label class="field">Hoe heet je?<input id="ob-name" maxlength="16" placeholder="Voornaam" autocomplete="given-name"></label>
-    <label class="field">Groepscode<input id="ob-code" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
-    <p id="ob-hint" class="hint"></p>
     <button id="ob-go" class="btn big wide">Start</button>
     <p class="hint">Na Start vraagt je telefoon om je locatie. Kies "Toestaan tijdens gebruik van de app".</p>
   </div>
