@@ -23,6 +23,15 @@ const KINDS = {
   lunch: { em: '🍽️', t: 'Lunch', call: 'Lunch!' },
   hulp: { em: '🆘', t: 'Hulp nodig', call: 'Hulp nodig!' },
 };
+// Vaste keuze per alarm, zodat iedereen dezelfde tekst ziet.
+const pick = (arr, seed) => arr[[...String(seed)].reduce((a, c) => a + c.charCodeAt(0), 0) % arr.length];
+const CALLS = {
+  koffie: n => [`${n} roept: Koffie!`, `${n} kan niet meer zonder koffie`, `Koffie! ${n} houdt alvast een tafel vrij`, `${n} ruikt Apfelstrudel`],
+  bier: n => [`${n} roept: Weißbier!`, `${n} heeft dorst. Ernstige dorst.`, `Prost! ${n} staat al aan de bar`, `${n} vindt dat het vijf uur is`],
+  lunch: n => [`${n} roept: Lunch!`, `${n} ruikt Kaiserschmarrn`, `${n} skiet niet verder op een lege maag`],
+};
+const SENT = { koffie: 'Koffie-alarm verstuurd. Tafel vrijhouden!', bier: 'Weißbier-alarm verstuurd. Prost!', lunch: 'Lunch-alarm verstuurd. Guten Appetit!', hulp: 'Hulpoproep verstuurd naar de groep' };
+const speedLabel = v => v < 3 ? '' : v < 12 ? 'Liftsnelheid 🚡' : v < 30 ? 'Zondagsrijder 🐌' : v < 50 ? 'Lekker bezig ⛷️' : v < 70 ? 'Nu gaat het hard 💨' : v < 90 ? 'Pistenraket 🚀' : 'Weet je moeder dit? 😳';
 const POI_KIND = { hut: 'berghut', restaurant: 'restaurant', bar: 'bar', pub: 'bar', cafe: 'café', biergarten: 'biergarten', fast_food: 'snack' };
 const COLORS = ['#e6194b', '#f58231', '#d4a400', '#3cb44b', '#00a3a3', '#0a5fd6', '#7a3cc2', '#e0409a', '#5a4633', '#111827'];
 const DIFF = { novice: ['#1e6fd9', 'blauw'], easy: ['#1e6fd9', 'blauw'], intermediate: ['#d81e2c', 'rood'], advanced: ['#111', 'zwart'], expert: ['#111', 'zwart'], freeride: ['#e07b00', 'skiroute'], unknown: ['#6b7c8d', 'piste'] };
@@ -32,6 +41,8 @@ const PRESETS = [
   { id: '3Vuj6No7f29GhoMPB2dVpl', n: 'Après Ski Party 2026 · EDM', by: 'Electronic Future' },
 ];
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
+// Eén vaste groep voor iedereen die de app opent: geen code nodig. Een link met #g=… geeft nog wel een aparte, besloten groep.
+const DEFAULT_GROUP = 'pistemaatjes-montafon-2026';
 const HOME = [46.985, 9.992];
 
 // ---------- toestand ----------
@@ -183,6 +194,7 @@ function startSim() {
 function renderSpeed() {
   const v = Math.min(kmh(tr.speed), 199), ARC = 377, top = 120;
   $('#spd').textContent = v;
+  $('#spd-label').textContent = speedLabel(v);
   $('#g-val').style.strokeDasharray = `${Math.min(v / top, 1) * ARC} 400`;
   const m = Math.min(kmh(tr.max) / top, 1) * ARC;
   $('#g-max').style.strokeDasharray = tr.max > 0 ? `0.1 ${Math.max(m - .1, 0)} 3 400` : '0 400';
@@ -224,10 +236,10 @@ function renderMembers() {
     if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
     return `<button class="item ${fresh(m) || mine ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
   }).join('');
-  $('#alarm-hint').textContent = n < 2 ? 'Je bent nog alleen in deze groep. Nodig de anderen uit via de knop "Groep" rechtsboven.' : '';
+  $('#alarm-hint').textContent = n < 2 ? 'Nog niemand anders hier. Deel de link in de groepsapp, dan verschijnen ze vanzelf.' : '';
   // klassement
   const rank = all.filter(m => m.day === today() && m.max > 0).sort((a, b) => b.max - a.max);
-  $('#board').innerHTML = rank.length ? rank.map((m, i) => `<div class="item"><span class="rank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${av(m)}<span class="grow"><b>${esc(m.name)}</b><small>${(m.dist / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(m.vert)} hm</small></span><span class="right">${kmh(m.max)} km/u</span></div>`).join('') : '<p class="hint">Nog geen afdalingen vandaag.</p>';
+  $('#board').innerHTML = rank.length ? rank.map((m, i) => `<div class="item"><span class="rank">${rank.length > 2 && i === rank.length - 1 ? '🐌' : ['🥇', '🥈', '🥉'][i] || i + 1}</span>${av(m)}<span class="grow"><b>${esc(m.name)}</b><small>${(m.dist / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(m.vert)} hm</small></span><span class="right">${kmh(m.max)} km/u</span></div>`).join('') : '<p class="hint">Nog geen afdalingen vandaag. Wie durft?</p>';
   updateMarkers(); if (S.alarm) renderAlarm();
 }
 setInterval(renderMembers, 30000);
@@ -248,7 +260,7 @@ function renderAlarm() {
   el.innerHTML = `<div class="card live ${a.kind}"><h3>${k.em} ${esc(k.call)} ${a.place ? 'bij ' + esc(a.place.n) : ''}</h3>
     <div class="meta">${esc(a.from.name)} · ${whenText(a)}${placeRel(a) ? ' · ' + placeRel(a) : ''}</div>
     <div class="chips">${chips}</div>
-    <div class="row">${mine ? '<button class="btn ghost" data-act="cancel">Annuleer alarm</button>' : `<button class="btn ${my === 'ja' ? '' : 'ghost'}" data-act="ja">${my === 'ja' ? '✓ Ik kom' : 'Ik kom!'}</button><button class="btn ghost" data-act="nee">${my === 'nee' ? '✗ Overgeslagen' : 'Sla over'}</button>`}${a.place ? '<button class="btn ghost" data-act="map">Kaart</button>' : ''}</div></div>`;
+    <div class="row">${mine ? '<button class="btn ghost" data-act="cancel">Annuleer alarm</button>' : `<button class="btn ${my === 'ja' ? '' : 'ghost'}" data-act="ja">${my === 'ja' ? '✓ Ik kom eraan' : 'Ik kom eraan!'}</button><button class="btn ghost" data-act="nee">${my === 'nee' ? '✗ Nog één afdaling' : 'Nog één afdaling'}</button>`}${a.place ? '<button class="btn ghost" data-act="map">Kaart</button>' : ''}</div></div>`;
   updateMeet();
 }
 setInterval(renderAlarm, 30000);
@@ -266,11 +278,12 @@ function maybeRing() {
   const k = KINDS[a.kind];
   $('#ring').className = 'overlay ring ' + a.kind;
   $('#rg-em').textContent = k.em;
-  $('#rg-title').textContent = a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : `${a.from.name} roept: ${k.call}`;
+  $('#rg-title').textContent = a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : pick(CALLS[a.kind](a.from.name), a.id);
   $('#rg-place').textContent = a.place ? (a.kind === 'hulp' ? 'Locatie: ' : 'Bij ') + a.place.n : '';
   $('#rg-when').textContent = a.kind === 'hulp' ? '' : whenText(a);
   $('#rg-dist').textContent = placeRel(a);
-  $('#rg-yes').textContent = a.kind === 'hulp' ? 'Ik kom eraan' : 'Ik kom!';
+  $('#rg-yes').textContent = 'Ik kom eraan!';
+  $('#rg-no').textContent = a.kind === 'hulp' ? 'Ik kan niet komen' : 'Nog één afdaling';
   $('#rg-map').hidden = !a.place;
   $('#ring').hidden = false;
   playTune(a.kind, 10);
@@ -322,9 +335,10 @@ $('#sh-send').onclick = () => {
   send('alarm', S.alarm); renderAlarm(); $('#sheet').hidden = true;
   playTune(draft.kind, 1);
   const n = others().length, on = clients.some(c => c.connected);
-  toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? `Alarm verstuurd naar ${n} ${n === 1 ? 'maatje' : 'maatjes'}` : 'Alarm verstuurd (nog niemand anders in de groep)');
+  toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? SENT[draft.kind] : 'Verstuurd, maar er is nog niemand anders in de groep');
 };
 $$('.alarm-btn').forEach(b => b.onclick = () => openSheet(b.dataset.kind));
+$('#btn-hulp').onclick = () => openSheet('hulp');
 $('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (m?.lat != null) showPlace(m, 16); else if (id === S.me.id && S.pos) showPlace(S.pos, 16); });
 
 // ---------- kaart ----------
@@ -416,11 +430,11 @@ $('#presets').addEventListener('click', e => { const id = e.target.closest('[dat
 $('#pl-save').onclick = () => { const m = $('#pl-input').value.match(/playlist[/:]([A-Za-z0-9]{10,40})/); if (!m) return toast('Dat is geen Spotify-playlistlink'); $('#pl-input').value = ''; setPlaylist(m[1]); };
 
 // ---------- groep & instellingen ----------
-const inviteUrl = () => `${location.origin}${location.pathname}#g=${S.code}`;
+const inviteUrl = () => `${location.origin}${location.pathname}${S.code === DEFAULT_GROUP ? '' : '#g=' + S.code}`;
 function renderGroup() {
   $('#in-name').value = S.me.name; $('#sw-share').checked = S.share; $('#sw-sim').checked = S.sim;
   $('#colors').innerHTML = COLORS.map(c => `<button style="background:${c}" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" aria-label="kleur"></button>`).join('');
-  $('#code-show').textContent = S.code; $('#sub').textContent = 'Montafon · ' + S.code;
+  $('#code-show').textContent = location.host + (S.code === DEFAULT_GROUP ? '' : ' (besloten groep)');
   try { const q = window.qrcode(0, 'M'); q.addData(inviteUrl()); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { $('#qr').hidden = true; }
   $('#btn-notif').hidden = !window.Notification || Notification.permission === 'granted';
 }
@@ -435,7 +449,7 @@ $('#btn-leave').onclick = async () => {
   // eigen gegevens bij de berichtendiensten wissen voordat je de groep verlaat
   for (const c of clients) if (c.connected) c.publish(`${base}/m/${S.me.id}`, '', { retain: true, qos: 1 });
   await new Promise(r => setTimeout(r, 700));
-  store.del('code'); store.del('rsvp'); try { history.replaceState(null, '', location.pathname + location.search); } catch { } location.reload();
+  store.del('me'); store.del('rsvp'); store.del('stats'); location.reload();
 };
 $('#btn-wake').onclick = toggleWake;
 $('#btn-reset').onclick = () => { tr.reset(); store.set('stats', { day: today(), s: tr.snapshot() }); renderSpeed(); publishMe(true); toast('Dagteller op nul gezet'); };
@@ -470,8 +484,7 @@ $('#btn-groep').onclick = () => show('groep');
 
 // ---------- start ----------
 async function start() {
-  store.set('me', S.me); store.set('code', S.code);
-  try { history.replaceState(null, '', location.pathname + location.search + '#g=' + S.code); } catch { }
+  store.set('me', S.me);
   S.group = await deriveGroup(S.code);
   S.members.set(S.me.id, myState());
   renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall();
@@ -482,17 +495,15 @@ async function boot() {
   try { D = await fetch('data/montafon.json').then(r => r.json()); } catch { toast('Kaartgegevens konden niet geladen worden'); }
   slopePois = D.pois.filter(p => p.s);
   const hashCode = normCode((location.hash.match(/g=([^&]+)/) || [])[1]);
-  S.code = hashCode || store.get('code', null);
-  if (S.me?.name && S.code) return start();
-  const fresh = !S.code; if (fresh) S.code = 'gaschurn-' + randomId(12);
-  $('#ob-code').value = S.code; $('#ob-name').value = S.me?.name || '';
-  $('#ob-hint').textContent = fresh ? 'Dit is een nieuwe groep. Na Start kun je de anderen uitnodigen met een link of QR-code.' : 'Je bent uitgenodigd voor deze groep.';
+  S.code = hashCode.length >= 12 ? hashCode : DEFAULT_GROUP;
+  if (S.me?.name) return start();
+  $('#ob-name').value = '';
   $('#onboard').hidden = false;
   $('#ob-go').onclick = () => {
-    const name = $('#ob-name').value.trim(), code = normCode($('#ob-code').value);
-    if (!name) return toast('Vul je naam in'); if (code.length < 12) return toast('De groepscode moet minstens 12 tekens hebben, anders is hij te raden');
+    const name = $('#ob-name').value.trim();
+    if (!name) return toast('Vul je naam in');
     audio();
-    S.me = { id: S.me?.id || randomId(10), name, color: S.me?.color || COLORS[Math.floor(Math.random() * COLORS.length)] }; S.code = code;
+    S.me = { id: S.me?.id || randomId(10), name, color: S.me?.color || COLORS[Math.floor(Math.random() * COLORS.length)] };
     $('#onboard').hidden = true; start();
   };
 }
