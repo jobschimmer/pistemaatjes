@@ -169,3 +169,46 @@ button.item { border-width: 2px; }
 .lbl.hut { transform: translate(-50%, 9px); font-size: 12px; color: #4b1f86; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 .lbl.dorp { font-size: 15px; color: #40566b; letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 .btn:disabled { opacity: .6; }
+
+.item small.rt, .meta.rt { color: #0b7a5a; font-weight: 600; margin-top: 2px; }
+.route { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 950; background: #fff; border-radius: 18px; padding: 12px 14px; max-height: 46%; overflow-y: auto; box-shadow: 0 4px 18px rgba(0,0,0,.28); }
+.route h3 { margin: 0 34px 2px 0; font-size: 19px; }
+.route .meta { color: var(--ink2); margin: 0 0 6px; font-size: 15px; }
+.route ol { list-style: none; margin: 0; padding: 0; }
+.route li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 16.5px; flex-wrap: wrap; }
+.route li small { color: var(--ink2); }
+.route .ic { width: 26px; text-align: center; flex: none; font-size: 18px; }
+.route .ic.dot { width: 16px; height: 16px; border-radius: 50%; margin: 0 5px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+.route .hint { font-size: 12.5px; margin: 6px 0 0; }
+#route-x { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--bg); font-size: 17px; font-weight: 700; }
+#v-kaart:has(.route:not([hidden])) .map-btns { display: none; }
+
+/* ---------- vlot: korte, rustige bewegingen ---------- */
+button, a, .item { touch-action: manipulation; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes pop { 0% { transform: scale(.86); opacity: 0; } 70% { transform: scale(1.03); opacity: 1; } 100% { transform: none; } }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 14px) scale(.94); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes tabPop { 0% { transform: scale(.8); } 60% { transform: scale(1.22); } 100% { transform: scale(1.12); } }
+.view.active { animation: viewIn .2s cubic-bezier(.2,.8,.2,1); }
+#v-kaart.active { animation: fadeIn .18s ease-out; }
+.overlay { animation: fadeIn .16s ease-out; }
+.overlay .sheet { animation: slideUp .26s cubic-bezier(.2,.85,.25,1); }
+.ring .ring-box { animation: pop .3s cubic-bezier(.2,.8,.2,1); }
+#toast { animation: toastIn .22s cubic-bezier(.2,.8,.2,1); }
+.route { animation: slideUp .26s cubic-bezier(.2,.85,.25,1); }
+.btn, .alarm-btn, .item, .map-btns button, #tabs button span, #route-x { transition: transform .12s ease-out, box-shadow .12s ease-out, background-color .15s, border-color .15s, filter .15s, opacity .15s; }
+button.item:active { transform: scale(.985); background: #f1f5fa; }
+.map-btns button:active, #route-x:active { transform: scale(.9); }
+.alarm-btn { background-image: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0) 55%); }
+.alarm-btn:active { transform: translateY(3px) scale(.985); box-shadow: 0 1px 0 rgba(0,0,0,.18); }
+.alarm-btn .em { transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+.alarm-btn:active .em { transform: scale(1.14) rotate(-8deg); }
+#tabs button { position: relative; transition: color .15s; }
+#tabs button::before { content: ''; position: absolute; top: 5px; left: 50%; width: 54px; height: 30px; margin-left: -27px; border-radius: 15px; background: var(--blue); opacity: 0; transform: scaleX(.5); transition: opacity .18s, transform .22s cubic-bezier(.2,.8,.2,1); }
+#tabs button.active::before { opacity: .13; transform: none; }
+#tabs button span { position: relative; }
+#tabs button.active span { animation: tabPop .28s cubic-bezier(.2,.8,.2,1) forwards; }
+#spd, .right, .route .meta { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
