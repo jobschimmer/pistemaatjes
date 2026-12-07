@@ -225,6 +225,20 @@ function relTo(m) {
   const a = [S.pos.lat, S.pos.lon], b = [m.lat, m.lon];
   return { d: haversine(a, b), dir: compass(bearing(a, b)), dh: (m.alt != null && S.pos.alt != null) ? Math.round(m.alt - S.pos.alt) : null };
 }
+// Omschrijving van een plek: bij een hut, op een piste of bij een lift.
+function whereIs(lat, lon) {
+  const p = [lat, lon], near = (c, max) => { let m = max; for (const q of c) { if (Math.abs(q[0] - lat) > .003 || Math.abs(q[1] - lon) > .004) continue; const d = haversine(p, q); if (d < m) m = d; } return m; };
+  let best = null, bd = 120;
+  for (const h of D.pois) { const d = haversine(p, [h.lat, h.lon]); if (d < bd) { bd = d; best = h; } }
+  if (best) return 'bij ' + best.n;
+  bd = 90;
+  for (const s of D.pistes) { if (s.a || !(s.n || s.r)) continue; const d = near(s.c, bd); if (d < bd) { bd = d; best = s; } }
+  if (best) return `op piste ${best.n || best.r} (${(DIFF[best.d] || DIFF.unknown)[1]})`;
+  bd = 90;
+  for (const l of D.lifts) { if (!l.n) continue; const d = near(l.c, bd); if (d < bd) { bd = d; best = l; } }
+  if (best) return 'bij lift ' + best.n;
+  return null;
+}
 function renderMembers() {
   const all = [...S.members.values()].sort((a, b) => (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name)));
   const n = all.length;
@@ -232,6 +246,9 @@ function renderMembers() {
   $('#member-list').innerHTML = all.map(m => {
     const mine = m.id === S.me.id, r = mine ? null : relTo(m);
     const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : (m.lat == null ? 'deelt geen locatie' : fmtAgo(Date.now() - m.t))];
+    const spot = mine ? (S.pos && whereIs(S.pos.lat, S.pos.lon)) : (m.lat != null && whereIs(m.lat, m.lon));
+    if (spot) bits.unshift(spot); else if (m.alt != null && m.lat != null) bits.unshift(`op ${m.alt} m`);
+    if (mine && spot && S.share) bits.pop();
     if (!mine && m.spd > 1.5 && fresh(m)) bits.push(`${kmh(m.spd)} km/u`);
     if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
     return `<button class="item ${fresh(m) || mine ? '' : 'stale'}" data-member="${esc(m.id)}">${av(m)}<span class="grow"><b>${esc(m.name)}${mine ? ' (jij)' : ''}</b><small>${bits.join(' · ')}</small></span>${r ? `<span class="right">${fmtDist(r.d)}<br><small>${r.dir}${r.dh != null ? ` · ${r.dh > 0 ? '↑' : '↓'}${Math.abs(r.dh)} m` : ''}</small></span>` : ''}</button>`;
