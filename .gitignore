@@ -2,3 +2,4 @@ osmraw/
 .claude/
 node_modules/
 .wrangler/
+video/*.mp4

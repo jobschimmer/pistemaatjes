@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="nl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pistemaatjes · film</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 540px; height: 960px; overflow: hidden; background: #0b2a4a; font-family: system-ui, "Segoe UI", Roboto, sans-serif; color: #fff; }
+  #stage { position: relative; width: 540px; height: 960px; background: radial-gradient(120% 70% at 50% 0%, #1d5fa8 0%, #0b2a4a 62%); overflow: hidden; }
+  #flakes i { position: absolute; top: -10px; width: 6px; height: 6px; border-radius: 50%; background: #fff; opacity: .5; animation: fall linear infinite; }
+  @keyframes fall { to { transform: translateY(990px) translateX(40px); } }
+
+  #cap { position: absolute; left: 0; right: 0; top: 0; height: 158px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 0 26px; transition: opacity .3s, transform .3s; }
+  #cap.out { opacity: 0; transform: translateY(8px); }
+  #cap b { font-size: 31px; line-height: 1.15; font-weight: 800; letter-spacing: -.3px; text-wrap: balance; }
+  #cap span { margin-top: 8px; font-size: 19px; opacity: .85; text-wrap: balance; }
+
+  #phone { position: absolute; left: 67px; top: 160px; width: 406px; height: 786px; border-radius: 46px; background: #05101d; padding: 9px; box-shadow: 0 22px 60px rgba(0,0,0,.5), 0 0 0 2px #34475c inset; transition: transform .45s cubic-bezier(.3,1.3,.5,1), opacity .3s; }
+  #phone.off { transform: translateY(40px) scale(.96); opacity: 0; }
+  #phone.flip { transform: scale(.94) rotateY(18deg); opacity: .2; }
+  #screen { position: relative; width: 388px; height: 768px; border-radius: 38px; overflow: hidden; background: #fff; }
+  #screen iframe { position: absolute; inset: 0; width: 388px; height: 768px; border: 0; visibility: hidden; }
+  #screen iframe.on { visibility: visible; }
+  #who { position: absolute; left: 50%; top: 142px; transform: translateX(-50%); background: #ffd23f; color: #0b2a4a; font-weight: 800; font-size: 16px; padding: 6px 16px; border-radius: 99px; z-index: 5; transition: opacity .25s; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+  #who.out { opacity: 0; }
+
+  #dot { position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; background: rgba(255,210,63,.55); border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(11,42,74,.5); z-index: 20; opacity: 0; transform: scale(1.6); pointer-events: none; }
+  #dot.show { transition: opacity .2s, transform .28s; opacity: 1; transform: scale(1); }
+  #dot.press { transition: transform .14s; transform: scale(.62); }
+
+  .slide { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 38px 60px; opacity: 0; pointer-events: none; transition: opacity .4s; z-index: 30; background: radial-gradient(120% 70% at 50% 0%, #1d5fa8 0%, #0b2a4a 62%); }
+  .slide.on { opacity: 1; }
+  .slide h1 { font-size: 46px; font-weight: 800; letter-spacing: -.8px; text-align: center; line-height: 1.08; text-wrap: balance; }
+  .slide h2 { font-size: 34px; font-weight: 800; text-align: center; line-height: 1.12; text-wrap: balance; }
+  .slide p.lead { font-size: 23px; opacity: .88; text-align: center; margin-top: 14px; text-wrap: balance; }
+  .center { justify-content: center; }
+  .icon { width: 190px; height: 190px; border-radius: 42px; box-shadow: 0 18px 50px rgba(0,0,0,.45); margin-bottom: 34px; }
+  .url { margin-top: 30px; font-size: 27px; font-weight: 800; background: #fff; color: #0b2a4a; padding: 13px 24px; border-radius: 16px; }
+  .tag { font-size: 17px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; background: #ffd23f; color: #0b2a4a; padding: 6px 15px; border-radius: 99px; margin-bottom: 18px; }
+  .steps { width: 100%; margin-top: 34px; display: flex; flex-direction: column; gap: 16px; }
+  .step { display: flex; align-items: center; gap: 16px; background: #fff; color: #0b2a4a; border-radius: 22px; padding: 16px 18px; opacity: 0; transform: translateY(18px); transition: opacity .35s, transform .45s cubic-bezier(.3,1.4,.5,1); }
+  .step.on { opacity: 1; transform: none; }
+  .step .n { flex: none; width: 46px; height: 46px; border-radius: 50%; background: #0a5fd6; color: #fff; font-weight: 800; font-size: 24px; display: grid; place-items: center; }
+  .step .t { flex: 1; font-size: 22px; line-height: 1.22; font-weight: 600; }
+  .step .t small { display: block; font-size: 16.5px; font-weight: 500; opacity: .7; margin-top: 3px; }
+  .step .g { flex: none; width: 54px; height: 54px; border-radius: 14px; background: #e8f0fb; display: grid; place-items: center; font-size: 28px; color: #0a5fd6; font-weight: 800; }
+  .step .g svg { width: 32px; height: 32px; stroke: #0a5fd6; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .home { margin-top: 30px; display: flex; flex-direction: column; align-items: center; opacity: 0; transform: scale(.5); transition: opacity .3s, transform .5s cubic-bezier(.3,1.6,.5,1); }
+  .home.on { opacity: 1; transform: none; }
+  .home img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 10px 26px rgba(0,0,0,.4); }
+  .home span { margin-top: 8px; font-size: 17px; font-weight: 600; }
+</style>
+
+<div id="stage">
+  <div id="flakes"></div>
+  <div id="cap" class="out"><b></b><span></span></div>
+  <div id="who" class="out"></div>
+  <div id="phone" class="off"><div id="screen"></div></div>
+  <div id="dot"></div>
+
+  <div class="slide center on" id="s-title">
+    <img class="icon" src="/icon-512.png" alt="">
+    <h1>Pistemaatjes</h1>
+    <p class="lead">De app voor onze week in Gaschurn</p>
+  </div>
+
+  <div class="slide" id="s-ios">
+    <div class="tag">iPhone</div>
+    <h2>Zet hem op je beginscherm</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><div class="t">Open de link in <b>Safari</b><small>ski.metmooienel.nl</small></div><div class="g">🧭</div></div>
+      <div class="step"><div class="n">2</div><div class="t">Tik op <b>Deel</b><small>Niet te zien? Tik eerst op •••</small></div><div class="g"><svg viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 7.5 12 3l4.5 4.5M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg></div></div>
+      <div class="step"><div class="n">3</div><div class="t">Kies <b>Zet op beginscherm</b><small>Even omlaag scrollen in de lijst</small></div><div class="g"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg></div></div>
+      <div class="step"><div class="n">4</div><div class="t">Tik op <b>Voeg toe</b></div><div class="g">✓</div></div>
+    </div>
+    <div class="home"><img src="/icon-180.png" alt=""><span>Pistemaatjes</span></div>
+  </div>
+
+  <div class="slide" id="s-android">
+    <div class="tag">Android</div>
+    <h2>Zet hem op je startscherm</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><div class="t">Open de link in <b>Chrome</b><small>ski.metmooienel.nl</small></div><div class="g">🌐</div></div>
+      <div class="step"><div class="n">2</div><div class="t">Tik rechtsboven op het menu</div><div class="g">⋮</div></div>
+      <div class="step"><div class="n">3</div><div class="t">Kies <b>App installeren</b><small>of: Toevoegen aan startscherm</small></div><div class="g">📲</div></div>
+      <div class="step"><div class="n">4</div><div class="t">Tik op <b>Installeren</b></div><div class="g">✓</div></div>
+    </div>
+    <div class="home"><img src="/icon-180.png" alt=""><span>Pistemaatjes</span></div>
+  </div>
+
+  <div class="slide" id="s-notif">
+    <div class="tag">Nog één ding</div>
+    <h2>Zet de meldingen aan</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><div class="t">Open de app vanaf je beginscherm</div><div class="g">📱</div></div>
+      <div class="step"><div class="n">2</div><div class="t">Tik rechtsboven op <b>Groep</b></div><div class="g">👥</div></div>
+      <div class="step"><div class="n">3</div><div class="t">Tik op <b>Meldingen toestaan</b><small>Dan hoor je het alarm ook als de app dicht is</small></div><div class="g">🔔</div></div>
+    </div>
+  </div>
+
+  <div class="slide center" id="s-end">
+    <img class="icon" src="/icon-512.png" alt="">
+    <h1>Tot op de piste!</h1>
+    <div class="url">ski.metmooienel.nl</div>
+    <p class="lead">Open de link, vul je naam in, klaar</p>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), wait = ms => new Promise(r => setTimeout(r, ms));
+const qs = new URLSearchParams(location.search), FAST = qs.has('fast'), ONLY = qs.get('only');
+const log = window.__log = [];
+const GROUP = 'film-' + Math.random().toString(36).slice(2, 10);
+const PEOPLE = ['Anna', 'Bram', 'Carla', 'Daan'];
+const frames = {};
+
+for (let i = 0; i < 26; i++) { const f = document.createElement('i'); f.style.left = Math.random() * 540 + 'px'; f.style.animationDuration = 7 + Math.random() * 9 + 's'; f.style.animationDelay = -Math.random() * 16 + 's'; const s = 3 + Math.random() * 5; f.style.width = f.style.height = s + 'px'; $('#flakes').append(f); }
+
+function load(name) {
+  return new Promise(res => {
+    const f = document.createElement('iframe');
+    f.src = `/?u=film${name.toLowerCase()}&sim=1#g=${GROUP}`; f.onload = () => res(f);
+    $('#screen').append(f); frames[name] = f;
+  });
+}
+const A = name => { const f = frames[name], d = f.contentDocument; return { f, d, w: f.contentWindow, q: s => d.querySelector(s), qa: s => [...d.querySelectorAll(s)] }; };
+async function until(fn, ms = 15000) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = fn(); if (v) return v; } catch { } await wait(120); } log.push('timeout ' + fn); return null; }
+
+let active;
+async function swap(name, label) {
+  if (active) { $('#phone').classList.add('flip'); await wait(330); }
+  for (const n in frames) frames[n].classList.toggle('on', n === name);
+  active = name; $('#who').textContent = label || ''; $('#who').classList.toggle('out', !label);
+  $('#phone').classList.remove('flip', 'off'); await wait(480);
+}
+async function cap(title, sub = '') { const c = $('#cap'); c.classList.add('out'); await wait(280); c.querySelector('b').textContent = title; c.querySelector('span').textContent = sub; c.classList.remove('out'); await wait(350); }
+async function tap(el, click = true) {
+  const get = typeof el === 'function' ? el : null; if (get) el = get();
+  if (!el) { log.push('tap: element ontbreekt'); return; }
+  el.scrollIntoView({ block: 'nearest' });
+  const fr = frames[active].getBoundingClientRect(), r = el.getBoundingClientRect(), dot = $('#dot');
+  dot.style.left = fr.left + r.left + r.width / 2 + 'px'; dot.style.top = fr.top + r.top + r.height / 2 + 'px';
+  dot.className = 'show'; await wait(520); dot.className = 'show press'; await wait(170);
+  if (click) (get ? get() || el : el).click(); // opnieuw opzoeken: de app tekent sommige kaarten tussendoor opnieuw
+  dot.className = 'show'; await wait(160); dot.className = ''; await wait(260);
+}
+async function scrollTo(el, block = 'center') { el?.scrollIntoView({ behavior: 'smooth', block }); await wait(900); }
+async function slide(id, ms, stepMs = 1000) {
+  const s = $(id); document.querySelectorAll('.slide.on').forEach(x => x !== s && x.classList.remove('on')); s.classList.add('on'); await wait(700);
+  for (const st of s.querySelectorAll('.step')) { st.classList.add('on'); await wait(stepMs); }
+  const h = s.querySelector('.home'); if (h) { await wait(250); h.classList.add('on'); }
+  await wait(ms);
+}
+const hideSlides = async () => { document.querySelectorAll('.slide.on').forEach(x => x.classList.remove('on')); await wait(450); };
+
+async function join(name) {
+  const a = A(name);
+  await until(() => a.q('#ob-go') && !a.q('#onboard').hidden);
+  a.q('#ob-name').value = name; a.q('#ob-go').click();
+  await until(() => a.q('#onboard').hidden); a.q('#install-x')?.click();
+}
+
+(async function prepare() {
+  await Promise.all(PEOPLE.map(load));
+  for (const n of PEOPLE.slice(1)) await join(n);
+  const a = A('Anna'); await until(() => a.q('#ob-go') && !a.q('#onboard').hidden);
+  await wait(FAST ? 1500 : 5000);              // de anderen even laten skiën zodat ze een plek hebben
+  window.__ready = true;
+})();
+
+window.__go = async function () {
+  const a = A('Anna'), b = A('Bram');
+  const S = async (name, fn) => { if (ONLY && !ONLY.split(',').includes(name)) return; try { await fn(); } catch (e) { log.push(name + ': ' + e.message); } };
+
+  await S('titel', async () => { await wait(3200); });
+
+  // 1. naam invullen
+  await swap('Anna'); await hideSlides();
+  await S('naam', async () => {
+    await cap('Open de link en vul je naam in', 'ski.metmooienel.nl');
+    await wait(900); await tap(a.q('#ob-name'), false);
+    for (const ch of 'Anna') { a.q('#ob-name').value += ch; await wait(190); }
+    await wait(500); await tap(a.q('#ob-go'));
+  });
+  if (!a.q('#onboard').hidden) { a.q('#ob-name').value = 'Anna'; a.q('#ob-go').click(); }
+  await until(() => a.q('#onboard').hidden); a.q('#install-x')?.click();
+  await until(() => a.qa('#member-list .item').length >= 4, 12000);
+
+  // 2. wie is waar
+  await S('waar', async () => {
+    await cap('Zie meteen waar iedereen is', 'Op de kaart, met de afstand erbij');
+    await wait(2400); await scrollTo(a.q('#member-list'), 'center'); await wait(2800);
+    a.q('#v-alarm').scrollTo({ top: 0, behavior: 'smooth' }); await wait(900);
+  });
+
+  // 3. alarm versturen
+  await S('alarm', async () => {
+    await cap('Zin in Weißbier of koffie?', 'Eén tik en de hele groep weet het');
+    await wait(700); await tap(a.q('.alarm-btn.bier')); await wait(1500);
+    const places = a.qa('#sh-places .item'), hut = places.find(p => /Nova Stoba|Kapell|Grasjoch|Valisera/.test(p.textContent)) || places[2] || places[1]; if (hut) { await tap(hut); await wait(700); }
+    await tap(a.q('#sh-send')); await wait(1600);
+  });
+  if (ONLY && !a.w.document.querySelector('#alarm-card .card')) { a.q('.alarm-btn.bier').click(); await wait(300); (a.qa('#sh-places .item').find(p => /Nova Stoba|Kapell|Grasjoch|Valisera/.test(p.textContent)) || a.qa('#sh-places .item')[1])?.click(); a.q('#sh-send').click(); await wait(800); }
+
+  // 4. bij de anderen gaat het af
+  await S('ring', async () => {
+    await swap('Bram', 'Telefoon van Bram');
+    await cap('Bij de rest gaat het alarm af', 'Ook als de app dicht is');
+    await until(() => !b.q('#ring').hidden, 6000); await wait(2500);
+    await tap(b.q('#rg-yes')); await wait(900);
+  });
+  for (const [n, id] of [['Bram', '#rg-yes'], ['Carla', '#rg-yes'], ['Daan', '#rg-no']]) { const x = A(n); if (!x.q('#ring').hidden) x.q(id).click(); }
+
+  // 5. wie komt er
+  await S('komt', async () => {
+    await swap('Anna', 'Telefoon van Anna');
+    await cap('Zie wie er komt', 'En wie nog één afdaling doet');
+    await scrollTo(a.q('#alarm-card'), 'center'); await wait(2800);
+  });
+
+  // 6. route naar elkaar
+  await S('route', async () => {
+    await cap('De app wijst de weg naar elkaar', 'Welke piste, welke lift');
+    const far = () => a.qa('#member-list [data-member]').filter(r => !/(jij)/.test(r.textContent)).sort((x, y) => (y.textContent.match(/→/g) || []).length - (x.textContent.match(/→/g) || []).length)[0];
+    await scrollTo(far(), 'center'); await wait(1500);
+    await tap(far); await wait(5200);
+    a.q('#route-x')?.click(); await wait(300);
+  });
+
+  // 7. kaart
+  await S('kaart', async () => {
+    $('#who').classList.add('out');
+    await cap('Pistekaart met iedereen erop', 'Werkt ook zonder bereik');
+    await tap(a.q('#tabs [data-v="kaart"]')); await wait(1800);
+    await tap(a.q('#map-groep')); await wait(3000);
+  });
+
+  // 8. snelheid
+  await S('snelheid', async () => {
+    await cap('Wie gaat het hardst?', 'Snelheidsmeter en dagklassement');
+    await tap(a.q('#tabs [data-v="snelheid"]')); await wait(3000);
+    await scrollTo(a.q('#board'), 'center'); await wait(3000);
+  });
+
+  // 9. berg
+  await S('berg', async () => {
+    await cap('Weer, sneeuw en webcams', 'Alles van de berg bij elkaar');
+    await tap(a.q('#tabs [data-v="berg"]')); await wait(2800);
+    await scrollTo(a.qa('#v-berg h2').pop(), 'center'); await wait(2600);
+  });
+
+  // 10. après
+  await S('apres', async () => {
+    await cap('En na afloop: Voll Gass(churn)!!', 'Onze eigen après-ski lijst');
+    await tap(a.q('#tabs [data-v="apres"]')); await wait(4200);
+  });
+
+  // 11. op het beginscherm
+  await S('ios', async () => { await slide('#s-ios', 3400); });
+  $('#phone').classList.add('off'); $('#cap').classList.add('out');
+  await S('android', async () => { await slide('#s-android', 3000); });
+  await S('meldingen', async () => { await slide('#s-notif', 3200, 1300); });
+  await S('einde', async () => { await slide('#s-end', 4200); });
+  window.__done = true;
+};
+</script>
