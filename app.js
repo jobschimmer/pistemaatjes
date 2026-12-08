@@ -183,7 +183,7 @@ function startGeo() {
     once(); ecoT = setInterval(once, 30000);
   }
 }
-function setGeoMode(m) { if (m === geoMode) return; geoMode = m; if (S.group) startGeo(); }
+function setGeoMode(m) { if (m === geoMode) return; geoMode = m; if (S.group && !S.sim) startGeo(); }
 function stopGeo() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; clearInterval(simT); simT = null; clearInterval(ecoT); ecoT = null; }
 function startSim() {
   const len = c => c.slice(1).reduce((s, p, i) => s + haversine(c[i], p), 0);
@@ -602,6 +602,7 @@ function show(v) {
   if (v === 'kaart' || v === 'alarm') { // één kaart: klein op het openingsscherm, groot op het kaartscherm
     initMap(); const host = v === 'alarm' ? $('#home-map') : $('#v-kaart'), el = $('#map');
     if (el.parentNode !== host) host.prepend(el);
+    map?.invalidateSize(false); // meteen de nieuwe maat, anders zoomt een route vanaf het openingsscherm veel te ver uit
     setTimeout(() => { map?.invalidateSize(); if (v === 'alarm') fitGroup(); }, 60);
   }
   if (v === 'berg') loadWeather();
