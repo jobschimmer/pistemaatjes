@@ -43,6 +43,9 @@ export default {
     try {
       if (req.method === 'GET' && url.pathname === '/key') return json({ key: (await vapid(env)).pub });
       const last = url.pathname.match(/^\/last\/([0-9a-f]{32})$/);
+      // Testmelding voor één toestel: die krijgt een eigen tekst in plaats van het laatste alarm.
+      const who = url.searchParams.get('id');
+      if (req.method === 'GET' && last && okId(who) && await env.PUSH.get(`x:${last[1]}:${who}`)) { await env.PUSH.delete(`x:${last[1]}:${who}`); return json({ id: 'test', title: '🔔 Testmelding', body: 'Meldingen werken op deze telefoon.', t: Date.now() }); }
       if (req.method === 'GET' && last) return json((await env.PUSH.get('a:' + last[1], 'json')) || {});
       if (req.method !== 'POST') return json({ error: 'onbekend' }, 404);
       if (origin && !ORIGINS.includes(origin)) return json({ error: 'niet toegestaan' }, 403);
@@ -55,6 +58,12 @@ export default {
         if (u.protocol !== 'https:' || !PUSH_HOSTS.some(r => r.test(u.hostname)) || b.endpoint.length > 1000) return json({ error: 'ongeldig adres' }, 400);
         await env.PUSH.put(`s:${b.topic}:${b.id}`, b.endpoint, { expirationTtl: SUB_TTL });
         return json({ ok: true });
+      }
+      if (url.pathname === '/test') {
+        const ep = await env.PUSH.get(`s:${b.topic}:${b.id}`); if (!ep) return json({ ok: false, error: 'niet aangemeld' });
+        await env.PUSH.put(`x:${b.topic}:${b.id}`, '1', { expirationTtl: 120 });
+        const r = await sendPush(await vapid(env), ep);
+        return json({ ok: r.ok, status: r.status, detail: r.ok ? '' : text(await r.text(), 140) });
       }
       if (url.pathname === '/unsub') { await env.PUSH.delete(`s:${b.topic}:${b.id}`); return json({ ok: true }); }
       if (url.pathname === '/alarm') {

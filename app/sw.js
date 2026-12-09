@@ -1,5 +1,5 @@
 // Offline: app en kaartgegevens uit de cache als er geen bereik is. Eerst netwerk (kort), anders cache.
-const V = 'pm-v19', TILES = 'pm-tiles-v1';
+const V = 'pm-v20', TILES = 'pm-tiles-v1';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'route.js', 'data/montafon.json', 'data/relief.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
   'vendor/leaflet.css', 'vendor/leaflet.js', 'vendor/mqtt.min.js', 'vendor/qrcode.js', 'vendor/images/layers.png', 'vendor/images/layers-2x.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => Promise.allSettled(SHELL.map(u => c.add(u))))); });
@@ -23,9 +23,9 @@ self.addEventListener('push', e => e.waitUntil((async () => {
   let n = { title: '🔔 Alarm van de groep', body: 'Tik om te kijken' };
   try {
     const cfg = await (await caches.open('pm-cfg')).match('push').then(r => r.json());
-    const a = await fetch(cfg.url + '/last/' + cfg.topic, { cache: 'no-store' }).then(r => r.json());
+    const a = await fetch(cfg.url + '/last/' + cfg.topic + (cfg.id ? '?id=' + cfg.id : ''), { cache: 'no-store' }).then(r => r.json());
     if (a.title) n = a;
   } catch { }
   const chat = String(n.id || '').startsWith('m-'); // een bericht is geen alarm: eigen melding, korter trillen
-  await self.registration.showNotification(n.title, { body: n.body, tag: chat ? 'bericht' : 'alarm', renotify: true, icon: 'icon-512.png', badge: 'icon-180.png', vibrate: chat ? [200] : [400, 150, 400, 150, 800] });
+  await self.registration.showNotification(n.title, { body: n.body, tag: chat ? 'bericht' : n.id === 'test' ? 'test' : 'alarm', renotify: true, icon: 'icon-512.png', badge: 'icon-180.png', vibrate: chat ? [200] : [400, 150, 400, 150, 800] });
 })()));
