@@ -156,7 +156,9 @@ button.item { border-width: 2px; }
 
 [hidden] { display: none !important; }
 #install { margin-top: 18px; }
-#install h3 { font-size: 17px; }
+#install h3, #notif h3 { font-size: 17px; }
+#notif .row { margin-top: 10px; }
+#notif .row:has([hidden]) { display: none; }
 
 .item small { display: block; white-space: normal; }
 .item .right { font-size: 19px; }

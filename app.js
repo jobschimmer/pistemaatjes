@@ -108,8 +108,8 @@ function connect() {
   base = `pm1/${S.group.topic}`;
   if (window.mqtt) for (const url of BROKERS) {
     try {
-      const c = window.mqtt.connect(url, { clientId: 'pm_' + randomId(10), protocolVersion: 5, keepalive: 30, reconnectPeriod: 5000, connectTimeout: 9000, clean: true });
-      c.on('connect', () => { c.subscribe([`${base}/m/+`, `${base}/alarm`, `${base}/c/+`], { qos: 1 }); updateConn(); publishMe(true); flushChat(); });
+      const c = window.mqtt.connect(url, { clientId: 'pm_' + randomId(10), protocolVersion: 5, keepalive: 15, reconnectPeriod: 4000, connectTimeout: 9000, clean: true });
+      c.on('connect', () => { c.subscribe([`${base}/m/+`, `${base}/alarm`, `${base}/c/+`], { qos: 1 }); updateConn(); publishMe(true); flushChat(); if (pendAlarm) send('alarm', pendAlarm); });
       c.on('close', updateConn); c.on('error', () => { }); c.live = url.includes('emqx'); // deze dienst geeft alleen live door en bewaart niets
       c.on('message', (topic, buf) => { const s = topic.slice(base.length + 1); incoming(s, s.startsWith('p/') ? buf : buf.toString()); });
       clients.push(c);
@@ -118,6 +118,31 @@ function connect() {
   if (!qs.has('nobc')) try { bc = new BroadcastChannel('pm-' + S.group.topic); bc.onmessage = e => incoming(e.data.s, e.data.p); } catch { }
   updateConn();
 }
+// Een verbinding kan stil wegvallen terwijl hij nog 'verbonden' lijkt. Dan helpt alleen opnieuw verbinden; de diensten sturen het laatste alarm daarna vanzelf mee.
+let lastRe = 0;
+function reconnectAll() {
+  if (Date.now() - lastRe < 6000) return; lastRe = Date.now();
+  for (const c of clients) try { c.end(true, {}, () => c.reconnect()); } catch { }
+}
+addEventListener('online', reconnectAll);
+// Eigen alarm: wachten tot het terugkomt van een dienst. Komt het niet, dan opnieuw verbinden en nog eens sturen.
+let pendAlarm = null, pendT;
+function sendAlarm(a) {
+  pendAlarm = a; send('alarm', a); clearTimeout(pendT);
+  const check = n => { pendT = setTimeout(() => { if (pendAlarm !== a) return; if (n < 1 || Date.now() - a.t > 10 * 60000) { pendAlarm = null; return; } lastRe = 0; reconnectAll(); check(n - 1); }, 4000); };
+  check(8);
+}
+// Tweede weg: de meldingenserver weet welk alarm of bericht het laatste was. Kennen wij dat nog niet, dan is de verbinding stil: opnieuw verbinden.
+let nudged = 0;
+setInterval(async () => {
+  if (!PUSH_URL || !S.group || document.hidden) return;
+  try {
+    const a = await fetch(`${PUSH_URL}/last/${S.group.topic}`, { cache: 'no-store' }).then(r => r.json());
+    const age = Date.now() - a.t; if (!a.id || a.t <= nudged || age > 15 * 60000 || age < 6000) return;
+    nudged = a.t;
+    if (!(a.id.startsWith('m-') ? chat.has(a.id.slice(2)) : S.alarm?.id === a.id)) reconnectAll();
+  } catch { }
+}, 20000);
 function updateConn() {
   const n = clients.filter(c => c.connected).length;
   $('#conn').className = 'dot ' + (n ? 'on' : 'off');
@@ -140,6 +165,7 @@ async function incoming(suffix, payload) {
     S.members.set(o.id, o); renderMembers();
   } else if (suffix === 'alarm') {
     const o = cleanAlarm(raw); if (!o) return;
+    if (pendAlarm && o.id === pendAlarm.id && o.t === pendAlarm.t) pendAlarm = null;
     if (S.alarm && (S.alarm.t > o.t || (S.alarm.id === o.id && S.alarm.cancelled))) return;
     S.alarm = o; renderAlarm(); maybeRing();
   } else if (suffix.startsWith('c/')) {
@@ -230,15 +256,19 @@ async function syncWake() {
   if (want && !wake && navigator.wakeLock) try { wake = await navigator.wakeLock.request('screen'); } catch { }
   if (!want && wake) { await wake.release().catch(() => { }); wake = null; }
 }
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  syncWake(); if (S.group) { startGeo(); publishMe(true); }
+  if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
+  syncWake(); if (!S.group) return;
+  // Na een tijd op de achtergrond is de verbinding vaak stil verbroken: meteen opnieuw verbinden, dan komt een gemist alarm direct binnen.
+  if (hiddenAt && Date.now() - hiddenAt > 15000) reconnectAll();
+  startGeo(); publishMe(true); renderNotif(); syncPush();
 });
 
 // ---------- meldingen als de app dicht is ----------
 async function pushPost(path, body) {
   if (!PUSH_URL || !S.group) return;
-  try { await fetch(PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ topic: S.group.topic, id: S.me.id, ...body }), keepalive: true }); } catch { }
+  try { return await (await fetch(PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ topic: S.group.topic, id: S.me.id, ...body }), keepalive: true })).json(); } catch { return null; }
 }
 async function syncPush() {
   if (!PUSH_URL || !S.group || !('PushManager' in window) || window.Notification?.permission !== 'granted') return;
@@ -251,8 +281,8 @@ async function syncPush() {
       sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
     }
     await (await caches.open('pm-cfg')).put('push', new Response(JSON.stringify({ url: PUSH_URL, topic: S.group.topic })));
-    await pushPost('/sub', { endpoint: sub.endpoint });
-  } catch { }
+    return (await pushPost('/sub', { endpoint: sub.endpoint }))?.ok === true;
+  } catch { return false; }
 }
 const alarmText = a => ({
   title: a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : `${KINDS[a.kind].em} ${pick(CALLS[a.kind](a.from.name), a.id)}`,
@@ -327,7 +357,7 @@ $('#alarm-card').addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
   if (act === 'ja' || act === 'nee') answer(act);
   if (act === 'map') showPlace(S.alarm.place, 15, S.alarm.place.n);
-  if (act === 'cancel') { S.alarm = { ...S.alarm, cancelled: true, t: Date.now() }; send('alarm', S.alarm); renderAlarm(); toast('Alarm geannuleerd'); }
+  if (act === 'cancel') { S.alarm = { ...S.alarm, cancelled: true, t: Date.now() }; sendAlarm(S.alarm); renderAlarm(); toast('Alarm geannuleerd'); }
 });
 function maybeRing() {
   const a = S.alarm;
@@ -388,11 +418,11 @@ $('#sh-send').onclick = () => {
   const now = Date.now(), pl = draft.place;
   S.alarm = { id: randomId(8), kind: draft.kind, from: { id: S.me.id, name: S.me.name }, place: pl ? { n: pl.n, lat: pl.lat, lon: pl.lon } : null, at: now, t: now };
   S.rsvp = null; store.set('rsvp', null);
-  send('alarm', S.alarm); renderAlarm(); $('#sheet').hidden = true;
-  pushPost('/alarm', { alarm: S.alarm.id, ...alarmText(S.alarm) });
+  sendAlarm(S.alarm); renderAlarm(); $('#sheet').hidden = true;
+  pushPost('/alarm', { alarm: S.alarm.id, ...alarmText(S.alarm) }).then(r => { if (r?.sent === 0 && others().length) toast('Let op: niemand heeft meldingen aan. Alleen wie de app open heeft, hoort dit alarm.'); });
   playTune(draft.kind, 1);
   const n = others().length, on = clients.some(c => c.connected);
-  toast(!on ? 'Geen verbinding: het alarm is nu niet verstuurd' : n ? SENT[draft.kind] : 'Verstuurd, maar er is nog niemand anders in de groep');
+  toast(!on ? 'Geen verbinding: het alarm gaat weg zodra er weer bereik is' : n ? SENT[draft.kind] : 'Verstuurd, maar er is nog niemand anders in de groep');
 };
 $$('.alarm-btn').forEach(b => b.onclick = () => openSheet(b.dataset.kind));
 $('#member-list').addEventListener('click', e => { const id = e.target.closest('[data-member]')?.dataset.member; const m = S.members.get(id); if (id === S.me.id) { if (S.pos) { routeTarget = null; show('kaart'); drawRoute(); $('.legend').hidden = false; map?.setView([S.pos.lat, S.pos.lon], 16); } } else if (m?.lat != null) showPlace(m, 16); });
@@ -678,7 +708,23 @@ $('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return;
 $('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
 $('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', S.share); publishMe(true); };
 $('#sw-sim').onchange = e => { S.sim = e.target.checked; store.set('sim', S.sim); S.pos = null; tr.last = null; startGeo(); renderSpeed(); toast(S.sim ? 'Testmodus aan: je skiet nu virtueel' : 'Testmodus uit'); };
-$('#btn-notif').onclick = async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Meldingen staan aan' : 'Meldingen zijn niet toegestaan'); renderGroup(); syncPush(); };
+// Zonder meldingen hoor je een alarm alleen met de app open op het scherm: dat zeggen we op het openingsscherm.
+function renderNotif() {
+  const el = $('#notif'), p = window.Notification?.permission;
+  if (p === 'granted' || !S.me) return void (el.hidden = true);
+  const only = 'Je hoort een alarm nu alleen als de app open op je scherm staat. ';
+  $('#notif-go').hidden = p !== 'default';
+  $('#notif-text').textContent = only + (p === 'default' ? 'Met meldingen gaat je telefoon ook af als hij in je zak zit.'
+    : p === 'denied' ? 'Meldingen zijn geblokkeerd: zet ze aan in de instellingen van je telefoon, bij deze app.'
+      : /iphone|ipad|ipod/i.test(navigator.userAgent) ? 'Zet de app eerst op je beginscherm en open hem daar. Dan kun je hier meldingen aanzetten.' : 'Deze browser kan geen meldingen tonen.');
+  el.hidden = false;
+}
+$('#btn-notif').onclick = $('#notif-go').onclick = async () => {
+  const r = await Notification.requestPermission().catch(() => 'denied');
+  const ok = r === 'granted' && await syncPush();
+  toast(ok ? 'Meldingen staan aan' : r === 'granted' ? 'Meldingen aanzetten lukte nu niet. Probeer het later opnieuw.' : 'Meldingen zijn niet toegestaan');
+  renderGroup(); renderNotif();
+};
 $('#btn-copy').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('Link gekopieerd'); } catch { toast(inviteUrl()); } };
 $('#btn-share').onclick = async () => { const data = { title: 'Pistemaatjes', text: 'Doe mee met onze groep in Pistemaatjes (Montafon):', url: inviteUrl() }; if (navigator.share) navigator.share(data).catch(() => { }); else $('#btn-copy').click(); };
 $('#btn-leave').onclick = async () => {
@@ -749,7 +795,7 @@ async function start() {
   S.group = await deriveGroup(S.code);
   S.members.set(S.me.id, myState());
   renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall(); renderChat();
-  connect(); startGeo(); syncPush(); show(view);
+  connect(); startGeo(); syncPush(); renderNotif(); show(view);
   navigator.getBattery?.().then(b => { const u = () => S.bat = Math.round(b.level * 100); u(); b.onlevelchange = u; }).catch(() => { });
 }
 async function boot() {
