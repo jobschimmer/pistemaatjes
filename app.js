@@ -365,27 +365,25 @@ function placeOptions(kind) {
 function openSheet(kind, preset) {
   const k = KINDS[kind], opts = placeOptions(kind);
   if (preset) opts.unshift({ ...preset, sub: 'gekozen op de kaart' });
-  draft = { kind, place: opts[0] || null, mins: 0, opts };
+  draft = { kind, place: opts[0] || null, opts };
   $('#sh-title').textContent = `${k.em} ${k.t}`;
   let h = '';
   if (kind === 'hulp') h += `<p>Iedereen in de groep krijgt een luid alarm met jouw locatie. Bij een ongeluk: bel eerst de <a href="tel:140"><b>Bergrettung 140</b></a> of <a href="tel:112"><b>112</b></a>.</p>`;
   h += '<h4>Waar?</h4><div class="list" id="sh-places">';
   h += opts.length ? opts.map((o, i) => `<button class="item ${i ? '' : 'sel'}" data-i="${i}"><span class="grow"><b>${esc(o.label || o.n)}</b><small>${esc(o.sub)}</small></span></button>`).join('') : '<p class="hint">Nog geen GPS, dus er gaat geen plek mee. Je kunt ook op de kaart een hut aantikken en daar een alarm starten.</p>';
   h += '</div>';
-  if (kind !== 'hulp') h += `<h4>Wanneer?</h4><div class="when" id="sh-when">${[0, 15, 30, 45].map(m => `<button data-m="${m}" class="${m ? '' : 'sel'}">${m ? `over ${m} min` : 'Nu'}</button>`).join('')}</div>`;
   $('#sh-body').innerHTML = h;
   $('#sh-send').textContent = kind === 'hulp' ? 'Stuur hulpoproep' : 'Verstuur alarm';
   $('#sheet').hidden = false;
 }
 $('#sh-body').addEventListener('click', e => {
-  const p = e.target.closest('#sh-places [data-i]'), w = e.target.closest('#sh-when [data-m]');
+  const p = e.target.closest('#sh-places [data-i]');
   if (p) { draft.place = draft.opts[+p.dataset.i]; $$('#sh-places .item').forEach(x => x.classList.toggle('sel', x === p)); }
-  if (w) { draft.mins = +w.dataset.m; $$('#sh-when button').forEach(x => x.classList.toggle('sel', x === w)); }
 });
 $('#sh-cancel').onclick = () => $('#sheet').hidden = true;
 $('#sh-send').onclick = () => {
   const now = Date.now(), pl = draft.place;
-  S.alarm = { id: randomId(8), kind: draft.kind, from: { id: S.me.id, name: S.me.name }, place: pl ? { n: pl.n, lat: pl.lat, lon: pl.lon } : null, at: now + draft.mins * 60000, t: now };
+  S.alarm = { id: randomId(8), kind: draft.kind, from: { id: S.me.id, name: S.me.name }, place: pl ? { n: pl.n, lat: pl.lat, lon: pl.lon } : null, at: now, t: now };
   S.rsvp = null; store.set('rsvp', null);
   send('alarm', S.alarm); renderAlarm(); $('#sheet').hidden = true;
   pushPost('/alarm', { alarm: S.alarm.id, ...alarmText(S.alarm) });
@@ -576,7 +574,6 @@ $('#btn-log').onclick = async () => {
   const csv = 'tijd,lat,lon,hoogte,nauwkeurigheid,snelheid_ms,filter\n' + fixLog.map(r => r.join(',')).join('\n');
   try { await navigator.clipboard.writeText(csv); toast(`${fixLog.length} metingen gekopieerd`); } catch { toast('Kopiëren lukte niet'); }
 };
-$('#btn-reset').onclick = () => { tr.reset(); store.set('stats', { day: today(), s: tr.snapshot() }); renderSpeed(); publishMe(true); toast('Dagteller op nul gezet'); };
 
 // ---------- installeren ----------
 let deferredInstall;
