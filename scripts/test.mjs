@@ -176,3 +176,14 @@ test('push: aanmelden, alarm stuurt een geldig ondertekende push naar de anderen
     assert.equal((await call('/alarm', { topic, id: 'anna1', title: 'nog een' })).status, 429);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('foto: versleutelde bytes komen ongeschonden terug, en alleen met de juiste sleutel', async () => {
+  const { sealBytes, openBytes } = await import('../app/lib.js');
+  const a = await deriveGroup('groep-voor-de-fototest'), b = await deriveGroup('een-andere-groep-123');
+  const foto = new Uint8Array(200000).map((_, i) => (i * 7) % 256);
+  const p = await sealBytes(a.key, foto);
+  assert.equal(p.length, foto.length + 28);
+  assert.deepEqual(await openBytes(a.key, p), foto);
+  assert.equal(await openBytes(b.key, p), null);
+  assert.equal(await openBytes(a.key, new Uint8Array(5)), null);
+});

@@ -118,6 +118,18 @@ export async function open(key, text) {
   } catch { return null; }
 }
 
+// Voor foto's: bytes in, bytes uit, zonder omweg via tekst (dat scheelt een derde aan data).
+export async function sealBytes(key, u8) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, u8));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return out;
+}
+
+export async function openBytes(key, u8) {
+  try { const raw = new Uint8Array(u8); return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12))); } catch { return null; }
+}
+
 // ---- Ontmoetingsplek -------------------------------------------------------
 export function nearest(pois, pos, n = 4) {
   return pois.map(p => ({ ...p, d: haversine(pos, [p.lat, p.lon]) })).sort((a, b) => a.d - b.d).slice(0, n);

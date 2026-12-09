@@ -1,5 +1,5 @@
 import { buildGraph, route, summary, minutes } from './route.js';
-import { haversine, bearing, compass, fmtDist, fmtAgo, SpeedTracker, deriveGroup, seal, open, nearest, mostCentral, randomId, normCode } from './lib.js';
+import { haversine, bearing, compass, fmtDist, fmtAgo, SpeedTracker, deriveGroup, seal, open, sealBytes, openBytes, nearest, mostCentral, randomId, normCode } from './lib.js';
 
 // ---------- hulpjes ----------
 const $ = s => document.querySelector(s);
@@ -109,9 +109,9 @@ function connect() {
   if (window.mqtt) for (const url of BROKERS) {
     try {
       const c = window.mqtt.connect(url, { clientId: 'pm_' + randomId(10), protocolVersion: 5, keepalive: 30, reconnectPeriod: 5000, connectTimeout: 9000, clean: true });
-      c.on('connect', () => { c.subscribe(`${base}/#`, { qos: 1 }); updateConn(); publishMe(true); });
-      c.on('close', updateConn); c.on('error', () => { });
-      c.on('message', (topic, buf) => incoming(topic.slice(base.length + 1), buf.toString()));
+      c.on('connect', () => { c.subscribe([`${base}/m/+`, `${base}/alarm`, `${base}/c/+`], { qos: 1 }); updateConn(); publishMe(true); flushChat(); });
+      c.on('close', updateConn); c.on('error', () => { }); c.live = url.includes('emqx'); // deze dienst geeft alleen live door en bewaart niets
+      c.on('message', (topic, buf) => { const s = topic.slice(base.length + 1); incoming(s, s.startsWith('p/') ? buf : buf.toString()); });
       clients.push(c);
     } catch { }
   }
@@ -123,13 +123,14 @@ function updateConn() {
   $('#conn').className = 'dot ' + (n ? 'on' : 'off');
   $('#conn-detail').textContent = n ? `Verbonden via ${n} van ${BROKERS.length} berichtendiensten.` : 'Geen verbinding. Kaart en snelheid werken wel; locaties en alarmen komen door zodra er weer bereik is.';
 }
-async function send(suffix, obj, retain = true) {
-  const p = await seal(S.group.key, obj);
-  for (const c of clients) if (c.connected) c.publish(`${base}/${suffix}`, p, { retain, qos: 1, properties: { messageExpiryInterval: EXPIRY } });
+async function send(suffix, obj, retain = true, expiry = EXPIRY) { sendBytes(suffix, await seal(S.group.key, obj), expiry, retain); }
+function sendBytes(suffix, p, expiry = EXPIRY, retain = true) {
+  for (const c of clients) if (c.connected) c.publish(`${base}/${suffix}`, p, { retain, qos: 1, properties: { messageExpiryInterval: expiry } });
   try { bc?.postMessage({ s: suffix, p }); } catch { }
 }
 async function incoming(suffix, payload) {
   if (!payload) return;
+  if (suffix.startsWith('p/')) return onPhoto(suffix.slice(2), payload);
   const raw = await open(S.group.key, payload); if (!raw || typeof raw !== 'object') return;
   if (suffix.startsWith('m/')) {
     const o = cleanMember(raw);
@@ -141,6 +142,8 @@ async function incoming(suffix, payload) {
     const o = cleanAlarm(raw); if (!o) return;
     if (S.alarm && (S.alarm.t > o.t || (S.alarm.id === o.id && S.alarm.cancelled))) return;
     S.alarm = o; renderAlarm(); maybeRing();
+  } else if (suffix.startsWith('c/')) {
+    const o = cleanMsg(raw); if (o && o.id === suffix.slice(2)) onMsg(o);
   }
 }
 function myState() {
@@ -533,6 +536,135 @@ function renderPlayer() {
   $('#player').innerHTML = `<iframe title="Spotify-afspeellijst" src="https://open.spotify.com/embed/playlist/${encodeURIComponent(id)}" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
 }
 
+// ---------- berichten ----------
+// Een bericht staat 7 dagen bij de berichtendiensten; de telefoon bewaart zelf wat hij gezien heeft.
+// Een foto reist apart (p/…) en wordt pas opgehaald als hij in beeld komt: dat spaart data op de berg.
+const CHAT_EXPIRY = 7 * 86400, CHAT_KEEP = 8 * 864e5, PHOTO_MAX = 600e3;
+const chat = new Map(store.get('chat', []).filter(m => Date.now() - m.t < CHAT_KEEP).map(m => [m.id, m]));
+let chatRead = store.get('chatRead', 0), photoDraft = null;
+const photoUrl = new Map(), photoWait = new Map(), photoMem = new Map();
+const saveChat = () => store.set('chat', [...chat.values()].sort((a, b) => a.t - b.t).slice(-200));
+function cleanMsg(o) {
+  if (!o || !okId(o.id) || !okTime(o.t) || !o.from || !okId(o.from.id)) return null;
+  if (o.del === true) return { id: o.id, from: { id: o.from.id }, t: o.t, del: true };
+  const im = o.img, dim = v => Math.min(Math.max(Math.round(num(v) ?? 1), 1), 4000);
+  const img = im && okId(im.id) ? { id: im.id, w: dim(im.w), h: dim(im.h), th: typeof im.th === 'string' && im.th.length < 6000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(im.th) ? im.th : '' } : null;
+  const text = str(o.text, 500).trim();
+  if (!text && !img) return null;
+  return { id: o.id, from: { id: o.from.id, name: str(o.from.name, 16).trim() || '?', color: okColor(o.from.color) }, t: o.t, text, img };
+}
+function onMsg(o) {
+  if (Date.now() - o.t > CHAT_KEEP) return;
+  const old = chat.get(o.id);
+  if (old) {
+    if (o.del && !old.del && old.from.id === o.from.id) { dropPhoto(old.img?.id); chat.set(o.id, o); }
+    else if (old.pend && !o.del) delete old.pend; // ons eigen bericht komt terug van de dienst: aangekomen
+    else return;
+    saveChat(); return renderChat();
+  }
+  chat.set(o.id, o); saveChat(); renderChat();
+  if (!o.del && o.from.id !== S.me.id && view !== 'chat' && Date.now() - o.t < 120000) { toast(`💬 ${o.from.name}: ${o.text || '📷 foto'}`); try { if (audio()) tone(880, 0, .25, 'sine', .2); } catch { } }
+}
+// foto's: bewaard op de telefoon zelf, zodat ze er ook zonder bereik zijn
+const photoCache = () => window.caches ? caches.open('pm-foto') : Promise.reject();
+async function keepPhoto(id, blob) { photoMem.set(id, blob); try { await (await photoCache()).put('/foto/' + id, new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })); photoMem.delete(id); } catch { } }
+async function loadPhoto(id) { if (photoMem.has(id)) return photoMem.get(id); try { const r = await (await photoCache()).match('/foto/' + id); return r ? await r.blob() : null; } catch { return null; } }
+function dropPhoto(id) { if (!id) return; photoMem.delete(id); const u = photoUrl.get(id); if (u) URL.revokeObjectURL(u); photoUrl.delete(id); photoCache().then(c => c.delete('/foto/' + id)).catch(() => { }); }
+const urlFor = (id, blob) => { if (!photoUrl.has(id)) photoUrl.set(id, URL.createObjectURL(blob)); return photoUrl.get(id); };
+async function onPhoto(id, bytes) {
+  if (!okId(id) || !bytes || bytes.length < 30 || bytes.length > PHOTO_MAX || photoUrl.has(id)) return;
+  if (!photoWait.has(id) && ![...chat.values()].some(m => m.img?.id === id)) return; // alleen foto's waar een bericht bij hoort
+  const raw = await openBytes(S.group.key, bytes);
+  if (!raw || raw[0] !== 0xff || raw[1] !== 0xd8) return; // alleen JPEG
+  const blob = new Blob([raw], { type: 'image/jpeg' });
+  await keepPhoto(id, blob); const u = urlFor(id, blob);
+  photoWait.get(id)?.done(u); photoWait.delete(id); showPhoto(id, u);
+}
+function getPhoto(id) {
+  if (photoUrl.has(id)) return Promise.resolve(photoUrl.get(id));
+  if (photoWait.has(id)) return photoWait.get(id).p;
+  let done; const p = new Promise(r => done = r); photoWait.set(id, { p, done });
+  (async () => {
+    const b = await loadPhoto(id);
+    if (b) { photoWait.delete(id); return done(urlFor(id, b)); }
+    // Eerst bij één dienst vragen; komt er niets, dan ook bij de volgende.
+    const t = `${base}/p/${id}`, asked = [];
+    for (const c of clients.filter(c => c.connected).sort((a, b) => a.live - b.live)) { c.subscribe(t, { qos: 1 }); asked.push(c); await Promise.race([p, new Promise(r => setTimeout(r, 2500))]); if (photoUrl.has(id)) break; }
+    if (!photoUrl.has(id)) await Promise.race([p, new Promise(r => setTimeout(r, 6000))]);
+    for (const c of asked) try { c.unsubscribe(t); } catch { }
+    if (!photoUrl.has(id)) { photoWait.delete(id); done(null); }
+  })();
+  return p;
+}
+const showPhoto = (id, u) => $$(`#chat-list .ph[data-img="${id}"] img`).forEach(i => { i.src = u; i.classList.remove('th'); });
+const photoSeen = window.IntersectionObserver ? new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; photoSeen.unobserve(e.target); const id = e.target.dataset.img; getPhoto(id).then(u => u && showPhoto(id, u)); }), { root: null, rootMargin: '300px' }) : null;
+const dayLabel = t => { const d = new Date(t).toLocaleDateString('sv-SE'); return d === today() ? 'vandaag' : d === new Date(Date.now() - 864e5).toLocaleDateString('sv-SE') ? 'gisteren' : new Date(t).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' }); };
+function renderChat(toEnd) {
+  const el = $('#chat-list'), list = [...chat.values()].filter(m => !m.del).sort((a, b) => a.t - b.t);
+  const unread = list.filter(m => m.from.id !== S.me?.id && m.t > chatRead).length, bd = $('#chat-badge');
+  bd.hidden = !unread || view === 'chat'; bd.textContent = unread > 9 ? '9+' : unread;
+  if (view !== 'chat') return;
+  if (unread) { chatRead = Date.now(); store.set('chatRead', chatRead); }
+  const atEnd = toEnd || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  let day = '';
+  el.innerHTML = list.length ? list.map(m => {
+    const mine = m.from.id === S.me.id, d = dayLabel(m.t), head = d !== day ? `<div class="day">${d}</div>` : ''; day = d;
+    const ph = m.img ? `<button class="ph" data-img="${esc(m.img.id)}" style="aspect-ratio:${m.img.w}/${m.img.h}" aria-label="Foto groot bekijken"><img class="${photoUrl.has(m.img.id) ? '' : 'th'}" src="${esc(photoUrl.get(m.img.id) || m.img.th)}" alt="Foto van ${esc(m.from.name)}"></button>` : '';
+    return `${head}<div class="msg ${mine ? 'me' : ''}">${mine ? '' : av(m.from)}<div class="bub">${mine ? '' : `<b>${esc(m.from.name)}</b>`}${ph}${m.text ? `<p>${esc(m.text)}</p>` : ''}<small>${mine ? `<button class="del" data-del="${esc(m.id)}">verwijder</button>` : ''}${m.pend ? '⏳ ' : ''}${hhmm(m.t)}</small></div></div>`;
+  }).join('') : '<p class="hint">Nog geen berichten. Stuur de eerste, met of zonder foto.</p>';
+  $$('#chat-list .ph').forEach(b => photoUrl.has(b.dataset.img) || (photoSeen ? photoSeen.observe(b) : getPhoto(b.dataset.img).then(u => u && showPhoto(b.dataset.img, u))));
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+async function publishMsg(m) {
+  if (!clients.some(c => c.connected) && !bc) return;
+  if (m.img && !m.del) { const b = await loadPhoto(m.img.id); if (b) sendBytes(`p/${m.img.id}`, await sealBytes(S.group.key, new Uint8Array(await b.arrayBuffer())), CHAT_EXPIRY); }
+  const { pend, ...o } = m; send(`c/${m.id}`, o, true, CHAT_EXPIRY);
+}
+// Wat zonder bereik is geschreven, gaat alsnog weg zodra er weer verbinding is.
+let flushT; function flushChat() { clearTimeout(flushT); flushT = setTimeout(() => { for (const m of chat.values()) if (m.pend && Date.now() - m.t > 4000) publishMsg(m); }, 1500); }
+function setDraft(d) { if (photoDraft) URL.revokeObjectURL(photoDraft.url); photoDraft = d; $('#chat-draft').hidden = !d; if (d) $('#chat-draft-img').src = d.url; $('#chat-file').value = ''; }
+// Foto verkleinen voor het versturen: lange zijde 1280, ongeveer 150 kB.
+async function shrink(file) {
+  let src, w, h;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(), u = URL.createObjectURL(file); i.onload = () => { URL.revokeObjectURL(u); res(i); }; i.onerror = rej; i.src = u; }); }
+  const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+  const draw = max => { const s = Math.min(1, max / Math.max(sw, sh)), c = document.createElement('canvas'); c.width = w = Math.max(1, Math.round(sw * s)); c.height = h = Math.max(1, Math.round(sh * s)); c.getContext('2d').drawImage(src, 0, 0, w, h); return c; };
+  const jpg = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
+  const th = draw(28).toDataURL('image/jpeg', .5);
+  let blob = await jpg(draw(1280), .72);
+  if (blob && blob.size > 240e3) blob = await jpg(draw(1280), .5);
+  if (blob && blob.size > 240e3) blob = await jpg(draw(900), .5);
+  if (!blob || blob.size > PHOTO_MAX - 100) throw 0;
+  return { id: randomId(10), blob, w, h, th, url: URL.createObjectURL(blob) };
+}
+$('#chat-file').onchange = async e => { const f = e.target.files?.[0]; if (!f) return; try { setDraft(await shrink(f)); $('#chat-text').focus(); } catch { setDraft(null); toast('Deze foto kon niet gelezen worden'); } };
+$('#chat-draft-x').onclick = () => setDraft(null);
+$('#chat-form').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('#chat-text').value.trim().slice(0, 500), ph = photoDraft;
+  if (!text && !ph) return;
+  const m = { id: randomId(10), from: { id: S.me.id, name: S.me.name, color: S.me.color }, t: Date.now(), text, img: ph ? { id: ph.id, w: ph.w, h: ph.h, th: ph.th } : null, pend: true };
+  $('#chat-text').value = '';
+  if (ph) { await keepPhoto(ph.id, ph.blob); photoUrl.set(ph.id, ph.url); photoDraft = null; setDraft(null); }
+  chat.set(m.id, m); saveChat(); renderChat(true);
+  await publishMsg(m);
+  // De tekst zelf gaat niet naar de meldingenserver: alleen dat er een bericht is, en van wie.
+  pushPost('/alarm', { alarm: 'm-' + m.id, title: `💬 Bericht van ${S.me.name}`, body: ph ? 'Met een foto. Tik om te kijken.' : 'Tik om te lezen.' });
+  if (!clients.some(c => c.connected)) toast('Geen bereik: het bericht gaat weg zodra er weer verbinding is');
+};
+$('#chat-list').addEventListener('click', e => {
+  const del = e.target.closest('[data-del]')?.dataset.del, ph = e.target.closest('.ph')?.dataset.img;
+  if (del) {
+    const m = chat.get(del); if (!m || m.from.id !== S.me.id || !confirm('Dit bericht verwijderen voor iedereen?')) return;
+    if (m.img) { for (const c of clients) if (c.connected) c.publish(`${base}/p/${m.img.id}`, '', { retain: true, qos: 1 }); dropPhoto(m.img.id); }
+    const tomb = { id: m.id, from: { id: S.me.id }, t: m.t, del: true }; chat.set(m.id, tomb); saveChat(); renderChat(); send(`c/${m.id}`, tomb, true, CHAT_EXPIRY);
+  } else if (ph && photoUrl.has(ph)) { $('#viewer-img').src = photoUrl.get(ph); $('#viewer').hidden = false; }
+});
+$('#viewer').onclick = () => { $('#viewer').hidden = true; };
+// Toetsenbord op de telefoon: houd het invoerveld in beeld.
+window.visualViewport?.addEventListener('resize', () => { const kb = view === 'chat' && innerHeight - visualViewport.height > 120; document.body.style.height = kb ? visualViewport.height + 'px' : ''; if (kb) { scrollTo(0, 0); const el = $('#chat-list'); el.scrollTop = el.scrollHeight; } });
+
 // ---------- groep & instellingen ----------
 const inviteUrl = () => `${location.origin}${location.pathname}${S.code === DEFAULT_GROUP ? '' : '#g=' + S.code}`;
 function renderGroup() {
@@ -553,7 +685,7 @@ $('#btn-leave').onclick = async () => {
   // eigen gegevens bij de berichtendiensten wissen voordat je de groep verlaat
   for (const c of clients) if (c.connected) c.publish(`${base}/m/${S.me.id}`, '', { retain: true, qos: 1 });
   await Promise.all([new Promise(r => setTimeout(r, 700)), pushPost('/unsub', {}), navigator.serviceWorker?.ready.then(r => r.pushManager?.getSubscription()).then(s => s?.unsubscribe()).catch(() => { })]);
-  store.del('me'); store.del('rsvp'); store.del('stats'); location.reload();
+  store.del('me'); store.del('rsvp'); store.del('stats'); store.del('chat'); store.del('chatRead'); await window.caches?.delete('pm-foto').catch(() => { }); location.reload();
 };
 $('#btn-wake').onclick = toggleWake;
 $('#btn-offline').onclick = async e => {
@@ -605,6 +737,7 @@ function show(v) {
   if (v === 'berg') loadWeather();
   if (v === 'apres') renderPlayer();
   if (v === 'groep') renderGroup();
+  renderChat(v === 'chat');
 }
 $$('#tabs button').forEach(b => b.onclick = () => show(b.dataset.v));
 $('#home-map-open').onclick = () => show('kaart');
@@ -615,7 +748,7 @@ async function start() {
   store.set('me', S.me);
   S.group = await deriveGroup(S.code);
   S.members.set(S.me.id, myState());
-  renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall();
+  renderGroup(); renderMembers(); renderSpeed(); renderPlayer(); renderAlarm(); renderInstall(); renderChat();
   connect(); startGeo(); syncPush(); show(view);
   navigator.getBattery?.().then(b => { const u = () => S.bat = Math.round(b.level * 100); u(); b.onlevelchange = u; }).catch(() => { });
 }
@@ -637,4 +770,4 @@ async function boot() {
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
 boot();
-window.__pm = { S, tr }; // voor testen in de console
+window.__pm = { S, tr, clients }; // voor testen in de console
