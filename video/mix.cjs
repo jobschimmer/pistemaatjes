@@ -1,0 +1,10 @@
+const fs=require('fs'),{execFileSync}=require('child_process');
+const [W,FF,stil,out]=process.argv.slice(2);
+const marks=JSON.parse(fs.readFileSync(W+'/marks.json','utf8')), names=Object.keys(marks);
+const args=['-y','-i',stil,'-i',W+'/muziek.wav']; names.forEach(n=>args.push('-i',`${W}/stem/${n}.mp3`));
+let f=''; names.forEach((n,i)=>{const ms=Math.round((marks[n]+0.5)*1000); f+=`[${i+2}:a]aresample=44100,aformat=channel_layouts=stereo,adelay=${ms}:all=1[v${i}];`;});
+f+=names.map((_,i)=>`[v${i}]`).join('')+`amix=inputs=${names.length}:normalize=0,volume=1.5,apad=whole_dur=113,asplit=2[vo][sc];`;
+f+=`[1:a]volume=0.55[mu];[mu][sc]sidechaincompress=threshold=0.02:ratio=8:attack=40:release=500[duck];`;
+f+=`[duck][vo]amix=inputs=2:normalize=0,alimiter=limit=0.95[a]`;
+args.push('-filter_complex',f,'-map','0:v','-map','[a]','-c:v','copy','-c:a','aac','-b:a','160k','-shortest','-movflags','+faststart',out);
+execFileSync(FF,args,{stdio:['ignore','ignore','ignore']}); console.log('ok');

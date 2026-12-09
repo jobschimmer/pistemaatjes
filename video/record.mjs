@@ -45,6 +45,7 @@ while (!done) {
   if (n > FPS * 200) done = true;
 }
 console.log('beelden', n, 'duur', ((Date.now() - t0) / 1000).toFixed(1), 's', 'log', await js('JSON.stringify(window.__log || [])'));
+fs.writeFileSync(path.join(work, 'marks.json'), await js('JSON.stringify(window.__marks || {})'));
 ws.close(); chrome.kill(); srv.close();
 
 if (ffmpeg) {

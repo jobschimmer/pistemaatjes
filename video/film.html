@@ -160,7 +160,9 @@ async function join(name) {
   await until(() => a.q('#onboard').hidden); a.q('#install-x')?.click();
 }
 
+let DUR = {};
 (async function prepare() {
+  try { DUR = await (await fetch('/__film/stem-duur.json')).json(); } catch { }
   await Promise.all(PEOPLE.map(load));
   for (const n of PEOPLE.slice(1)) await join(n);
   const a = A('Anna'); await until(() => a.q('#ob-go') && !a.q('#onboard').hidden);
@@ -170,7 +172,9 @@ async function join(name) {
 
 window.__go = async function () {
   const a = A('Anna'), b = A('Bram');
-  const S = async (name, fn) => { if (ONLY && !ONLY.split(',').includes(name)) return; try { await fn(); } catch (e) { log.push(name + ': ' + e.message); } };
+  // elke scène duurt minstens zo lang als de ingesproken tekst erbij; de begintijden gaan mee naar de montage
+  const T0 = performance.now(), marks = window.__marks = {};
+  const S = async (name, fn) => { if (ONLY && !ONLY.split(',').includes(name)) return; const t = performance.now(); marks[name] = (t - T0) / 1000; try { await fn(); } catch (e) { log.push(name + ': ' + e.message); } const rest = ((DUR[name] || 0) + .9) * 1000 - (performance.now() - t); if (rest > 0) await wait(rest); };
 
   await S('titel', async () => { await wait(3200); });
 
