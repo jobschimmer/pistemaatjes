@@ -33,7 +33,7 @@
       <button class="alarm-btn bier" data-kind="bier"><span class="em">🍺</span><b>Weißbier-alarm</b></button>
     </div>
     <div id="notif" class="card" hidden>
-      <h3>🔔 Meldingen staan uit</h3>
+      <h3 id="notif-title">🔔 Meldingen staan uit</h3>
       <p id="notif-text" class="meta"></p>
       <div class="row"><button id="notif-go" class="btn">Zet meldingen aan</button></div>
     </div>
@@ -129,6 +129,8 @@
     <label class="switch"><input id="sw-share" type="checkbox" checked><span>Mijn locatie delen met de groep</span></label>
     <label class="switch"><input id="sw-sim" type="checkbox"><span>Testmodus: gesimuleerde afdaling (om thuis te proberen)</span></label>
     <button id="btn-notif" class="btn ghost wide">🔔 Meldingen toestaan</button>
+    <p id="notif-state" class="hint" hidden></p>
+    <button id="btn-ptest" class="btn ghost wide" hidden>🔔 Stuur mij een testmelding</button>
     <h2>Groep uitnodigen</h2>
     <p class="hint">Laat de anderen deze QR-code scannen of stuur het adres. Naam invullen en klaar.</p>
     <div id="qr" class="qr"></div>

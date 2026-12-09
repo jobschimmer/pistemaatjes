@@ -270,19 +270,28 @@ async function pushPost(path, body) {
   if (!PUSH_URL || !S.group) return;
   try { return await (await fetch(PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ topic: S.group.topic, id: S.me.id, ...body }), keepalive: true })).json(); } catch { return null; }
 }
+let pushState = ''; // '' = nog bezig, 'ok', 'uit', of een zin die zegt wat er misgaat
+const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
 async function syncPush() {
-  if (!PUSH_URL || !S.group || !('PushManager' in window) || window.Notification?.permission !== 'granted') return;
-  try {
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      const { key } = await fetch(PUSH_URL + '/key').then(r => r.json());
-      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
-    }
-    await (await caches.open('pm-cfg')).put('push', new Response(JSON.stringify({ url: PUSH_URL, topic: S.group.topic })));
-    return (await pushPost('/sub', { endpoint: sub.endpoint }))?.ok === true;
-  } catch { return false; }
+  if (!PUSH_URL || !S.group) return false;
+  pushState = await (async () => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) return ios ? 'Zet de app eerst op je beginscherm en open hem daar. Dan kun je hier meldingen aanzetten.' : 'Deze browser kan geen meldingen ontvangen.';
+    if (Notification.permission === 'denied') return 'Meldingen zijn geblokkeerd: zet ze aan in de instellingen van je telefoon, bij deze app.';
+    if (Notification.permission !== 'granted') return 'uit';
+    try {
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('de app is nog niet klaar, open hem opnieuw')), 8000))]);
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const { key } = await fetch(PUSH_URL + '/key').then(r => r.json());
+        const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+      }
+      await (await caches.open('pm-cfg')).put('push', new Response(JSON.stringify({ url: PUSH_URL, topic: S.group.topic, id: S.me.id })));
+      return (await pushPost('/sub', { endpoint: sub.endpoint }))?.ok === true ? 'ok' : 'De meldingenserver is nu niet bereikbaar. Probeer het later opnieuw.';
+    } catch (e) { return `Aanmelden voor meldingen lukte niet (${String(e?.message || e).slice(0, 90)}).`; }
+  })();
+  renderNotif();
+  return pushState === 'ok';
 }
 const alarmText = a => ({
   title: a.kind === 'hulp' ? `${a.from.name} heeft hulp nodig` : `${KINDS[a.kind].em} ${pick(CALLS[a.kind](a.from.name), a.id)}`,
@@ -702,7 +711,7 @@ function renderGroup() {
   $('#colors').innerHTML = COLORS.map(c => `<button style="background:${c}" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" aria-label="kleur"></button>`).join('');
   $('#code-show').textContent = location.host + (S.code === DEFAULT_GROUP ? '' : ' (besloten groep)');
   try { const q = window.qrcode(0, 'M'); q.addData(inviteUrl()); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { $('#qr').hidden = true; }
-  $('#btn-notif').hidden = !window.Notification || Notification.permission === 'granted';
+  renderNotif();
 }
 $('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return; S.me.name = v; store.set('me', S.me); publishMe(true); };
 $('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
@@ -710,20 +719,26 @@ $('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', 
 $('#sw-sim').onchange = e => { S.sim = e.target.checked; store.set('sim', S.sim); S.pos = null; tr.last = null; startGeo(); renderSpeed(); toast(S.sim ? 'Testmodus aan: je skiet nu virtueel' : 'Testmodus uit'); };
 // Zonder meldingen hoor je een alarm alleen met de app open op het scherm: dat zeggen we op het openingsscherm.
 function renderNotif() {
-  const el = $('#notif'), p = window.Notification?.permission;
-  if (p === 'granted' || !S.me) return void (el.hidden = true);
-  const only = 'Je hoort een alarm nu alleen als de app open op je scherm staat. ';
-  $('#notif-go').hidden = p !== 'default';
-  $('#notif-text').textContent = only + (p === 'default' ? 'Met meldingen gaat je telefoon ook af als hij in je zak zit.'
-    : p === 'denied' ? 'Meldingen zijn geblokkeerd: zet ze aan in de instellingen van je telefoon, bij deze app.'
-      : /iphone|ipad|ipod/i.test(navigator.userAgent) ? 'Zet de app eerst op je beginscherm en open hem daar. Dan kun je hier meldingen aanzetten.' : 'Deze browser kan geen meldingen tonen.');
+  const el = $('#notif'), ok = pushState === 'ok', busy = pushState === '', off = pushState === 'uit';
+  $('#btn-notif').hidden = ok || busy; $('#btn-notif').textContent = off ? '🔔 Meldingen toestaan' : '🔔 Meldingen opnieuw proberen';
+  $('#btn-ptest').hidden = !ok;
+  $('#notif-state').hidden = busy; $('#notif-state').textContent = ok ? 'Meldingen staan aan op dit toestel.' : off ? 'Meldingen staan uit: je hoort een alarm alleen als de app open op je scherm staat.' : pushState;
+  if (ok || busy || !S.me) return void (el.hidden = true);
+  const can = off || window.Notification?.permission === 'granted';
+  $('#notif-title').textContent = off ? '🔔 Meldingen staan uit' : '🔔 Meldingen werken nog niet';
+  $('#notif-go').hidden = !can; $('#notif-go').textContent = off ? 'Zet meldingen aan' : 'Probeer opnieuw';
+  $('#notif-text').textContent = 'Je hoort een alarm nu alleen als de app open op je scherm staat. ' + (off ? 'Met meldingen gaat je telefoon ook af als hij in je zak zit.' : pushState);
   el.hidden = false;
 }
 $('#btn-notif').onclick = $('#notif-go').onclick = async () => {
-  const r = await Notification.requestPermission().catch(() => 'denied');
-  const ok = r === 'granted' && await syncPush();
-  toast(ok ? 'Meldingen staan aan' : r === 'granted' ? 'Meldingen aanzetten lukte nu niet. Probeer het later opnieuw.' : 'Meldingen zijn niet toegestaan');
-  renderGroup(); renderNotif();
+  if (window.Notification?.permission === 'default') await Notification.requestPermission().catch(() => { });
+  const ok = await syncPush();
+  toast(ok ? 'Meldingen staan aan' : pushState === 'uit' ? 'Meldingen zijn niet toegestaan' : 'Meldingen aanzetten lukte niet');
+};
+$('#btn-ptest').onclick = async () => {
+  const r = await pushPost('/test', {});
+  if (r?.error === 'niet aangemeld') { await syncPush(); return toast('Dit toestel was nog niet aangemeld. Probeer het nu nog eens.'); }
+  toast(r?.ok ? 'Testmelding verstuurd: hij verschijnt binnen enkele seconden' : `Testmelding mislukt${r?.status ? ' (code ' + r.status + ')' : ': geen verbinding met de meldingenserver'}`);
 };
 $('#btn-copy').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('Link gekopieerd'); } catch { toast(inviteUrl()); } };
 $('#btn-share').onclick = async () => { const data = { title: 'Pistemaatjes', text: 'Doe mee met onze groep in Pistemaatjes (Montafon):', url: inviteUrl() }; if (navigator.share) navigator.share(data).catch(() => { }); else $('#btn-copy').click(); };
@@ -758,7 +773,6 @@ let deferredInstall;
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function renderInstall() {
   const el = $('#install'); if (standalone || store.get('noinstall', false)) return void (el.hidden = true);
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   if (deferredInstall) { $('#install-text').textContent = 'Dan opent hij als een gewone app, ook zonder bereik.'; $('#install-go').hidden = false; }
   else if (ios) $('#install-text').innerHTML = 'Open deze pagina in <b>Safari</b>, tik op de deel-knop <b>⬆️</b> onderaan en kies <b>"Zet op beginscherm"</b>.';
   else $('#install-text').innerHTML = 'Tik in je browser op het menu <b>⋮</b> en kies <b>"App installeren"</b> of <b>"Toevoegen aan startscherm"</b>.';
