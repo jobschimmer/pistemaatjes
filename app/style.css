@@ -128,7 +128,6 @@ button.item { border-width: 2px; }
 .sheet { background: var(--bg); width: 100%; max-width: 560px; max-height: 92%; overflow-y: auto; border-radius: 24px 24px 0 0; padding: 18px 16px calc(18px + var(--sab)); }
 .sheet h2 { font-size: 22px; text-transform: none; letter-spacing: 0; color: var(--ink); margin: 0 0 10px; }
 .sheet h4 { margin: 14px 0 6px; font-size: 15px; color: var(--ink2); text-transform: uppercase; letter-spacing: .05em; }
-.when { display: flex; gap: 8px; } .when button { flex: 1; min-height: 50px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-weight: 700; } .when button.sel { border-color: var(--blue); background: #eaf2ff; color: var(--blue); }
 .ring { align-items: stretch; background: var(--navy); color: #fff; }
 .ring.koffie { background: var(--koffie); } .ring.bier { background: #b87800; } .ring.lunch { background: var(--lunch); } .ring.hulp { background: var(--hulp); }
 .ring-box { display: flex; flex-direction: column; justify-content: center; text-align: center; padding: calc(24px + var(--sat)) 20px calc(24px + var(--sab)); width: 100%; max-width: 560px; }
