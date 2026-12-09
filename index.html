@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Pistemaatjes · Montafon</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.tile.opentopomap.org https://tile.openstreetmap.org; connect-src 'self' https://pistemaatjes-push.pistemaatjes-d09.workers.dev https://api.open-meteo.com https://*.tile.opentopomap.org https://tile.openstreetmap.org wss://broker.hivemq.com:8884 wss://broker.emqx.io:8084 wss://test.mosquitto.org:8081; frame-src https://open.spotify.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.opentopomap.org https://tile.openstreetmap.org; connect-src 'self' https://pistemaatjes-push.pistemaatjes-d09.workers.dev https://api.open-meteo.com https://*.tile.opentopomap.org https://tile.openstreetmap.org wss://broker.hivemq.com:8884 wss://broker.emqx.io:8084 wss://test.mosquitto.org:8081; frame-src https://open.spotify.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2a4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -52,6 +52,17 @@
     </div>
     <div id="route" class="route" hidden></div>
     <div class="legend"><span><i class="l blauw"></i>blauw</span><span><i class="l rood"></i>rood</span><span><i class="l zwart"></i>zwart</span><span><i class="l route"></i>skiroute</span><span><i class="l lift"></i>lift</span><span><i class="l hut"></i>horeca</span></div>
+  </section>
+
+  <!-- BERICHTEN -->
+  <section id="v-chat" class="view">
+    <div id="chat-list"></div>
+    <div id="chat-draft" hidden><img id="chat-draft-img" alt="Gekozen foto"><span>Foto gaat mee</span><button id="chat-draft-x" aria-label="Foto weghalen">✕</button></div>
+    <form id="chat-form" autocomplete="off">
+      <label class="chat-ic" aria-label="Foto toevoegen">📷<input id="chat-file" type="file" accept="image/*" hidden></label>
+      <input id="chat-text" maxlength="500" placeholder="Bericht aan de groep" enterkeyhint="send" aria-label="Bericht">
+      <button id="chat-send" class="chat-ic send" aria-label="Verstuur">➤</button>
+    </form>
   </section>
 
   <!-- SNELHEID -->
@@ -128,7 +139,7 @@
     <button id="btn-log" class="btn ghost wide">📋 Kopieer GPS-metingen (om de snelheidsmeter te verbeteren)</button>
     <button id="btn-leave" class="btn ghost wide">Wis mijn gegevens en begin opnieuw</button>
     <h2>Privacy &amp; veiligheid</h2>
-    <p class="hint">Je locatie wordt alleen gedeeld terwijl de app open staat en de schakelaar hierboven aan staat. Alles wat de groep uitwisselt (locaties, alarmen, namen) wordt versleuteld verstuurd en na 48 uur bij de berichtendiensten gewist. Er is geen account en geen eigen server. <b>Er is geen groepscode: iedereen die het adres van deze app kent, kan meedoen en meekijken.</b> Deel het adres alleen met de groep. Zie je een onbekende naam in de lijst, zet dan "Mijn locatie delen" uit.</p>
+    <p class="hint">Je locatie wordt alleen gedeeld terwijl de app open staat en de schakelaar hierboven aan staat. Alles wat de groep uitwisselt (locaties, alarmen, namen, berichten en foto's) wordt versleuteld verstuurd. Locaties en alarmen worden na 48 uur bij de berichtendiensten gewist, berichten en foto's na 7 dagen. Er is geen account en geen eigen server. <b>Er is geen groepscode: iedereen die het adres van deze app kent, kan meedoen, meekijken en de berichten en foto's zien.</b> Deel het adres alleen met de groep. Zie je een onbekende naam in de lijst, zet dan "Mijn locatie delen" uit.</p>
     <p class="hint">Kaartgegevens © OpenStreetMap-bijdragers (ODbL).</p>
   </section>
 </main>
@@ -136,6 +147,7 @@
 <nav id="tabs">
   <button data-v="alarm" class="active"><span>🔔</span>Alarm</button>
   <button data-v="kaart"><span>🗺️</span>Kaart</button>
+  <button data-v="chat"><span>💬</span>Berichten<i id="chat-badge" class="badge" hidden></i></button>
   <button data-v="snelheid"><span>⚡</span>Snelheid</button>
   <button data-v="berg"><span>❄️</span>Berg</button>
   <button data-v="apres"><span>🎶</span>Après</button>
@@ -168,12 +180,15 @@
   <div class="sheet">
     <div class="ring-em">⛷️</div>
     <h1>Pistemaatjes</h1>
-    <p>Zie waar iedereen is, roep de groep bij elkaar voor koffie of Weißbier, en ontdek wie er echt het hardst gaat.</p>
+    <p>Zie waar iedereen is, roep de groep bij elkaar voor koffie of Weißbier, stuur berichten en foto's, en ontdek wie er echt het hardst gaat.</p>
     <label class="field">Hoe heet je?<input id="ob-name" maxlength="16" placeholder="Voornaam" autocomplete="given-name"></label>
     <button id="ob-go" class="btn big wide">Start</button>
     <p class="hint">Na Start vraagt je telefoon om je locatie. Kies "Toestaan tijdens gebruik van de app".</p>
   </div>
 </div>
+
+<!-- Foto groot bekijken -->
+<div id="viewer" class="overlay viewer" hidden><img id="viewer-img" alt="Foto"></div>
 
 <div id="toast" hidden></div>
 
