@@ -708,7 +708,7 @@ window.visualViewport?.addEventListener('resize', () => { const kb = view === 'c
 // ---------- groep & instellingen ----------
 const inviteUrl = () => `${location.origin}${location.pathname}${S.code === DEFAULT_GROUP ? '' : '#g=' + S.code}`;
 function renderGroup() {
-  $('#in-name').value = S.me.name; $('#sw-share').checked = S.share; $('#sw-sim').checked = S.sim;
+  $('#in-name').value = S.me.name; $('#sw-share').checked = S.share;
   $('#colors').innerHTML = COLORS.map(c => `<button style="background:${c}" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" aria-label="kleur"></button>`).join('');
   $('#code-show').textContent = location.host + (S.code === DEFAULT_GROUP ? '' : ' (besloten groep)');
   try { const q = window.qrcode(0, 'M'); q.addData(inviteUrl()); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { $('#qr').hidden = true; }
@@ -717,7 +717,7 @@ function renderGroup() {
 $('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return; S.me.name = v; store.set('me', S.me); publishMe(true); };
 $('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
 $('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', S.share); publishMe(true); };
-$('#sw-sim').onchange = e => { S.sim = e.target.checked; store.del?.('sim'); S.pos = null; tr.last = null; startGeo(); renderSpeed(); publishMe(true); toast(S.sim ? 'Testmodus aan: de groep ziet een gespeelde plek, tot je de app sluit' : 'Testmodus uit'); };
+store.del('sim');
 // Zonder meldingen hoor je een alarm alleen met de app open op het scherm: dat zeggen we op het openingsscherm.
 function renderNotif() {
   const el = $('#notif'), ok = pushState === 'ok', busy = pushState === '', off = pushState === 'uit';
