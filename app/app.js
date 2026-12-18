@@ -51,7 +51,7 @@ const HOME = [46.985, 9.992];
 const S = {
   me: store.get('me', null), code: null, group: null, members: new Map(), alarm: null,
   pos: null, share: store.get('share', true),
-  sim: store.get('sim', false) || qs.has('sim'), rsvp: store.get('rsvp', null), bat: null, geoErr: null,
+  sim: qs.has('sim'), rsvp: store.get('rsvp', null), bat: null, geoErr: null,
 };
 let D = { pistes: [], lifts: [], pois: [] }, slopePois = [];
 const saved = store.get('stats', null);
@@ -91,7 +91,7 @@ const okColor = c => /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#555555';
 function cleanMember(o) {
   if (!o || !okId(o.id) || !okTime(o.t)) return null;
   const lat = num(o.lat), lon = num(o.lon), pos = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
-  return { id: o.id, name: str(o.name, 16).trim() || '?', color: okColor(o.color), t: o.t, day: str(o.day, 10), max: Math.min(Math.max(num(o.max) ?? 0, 0), 42), dist: Math.max(num(o.dist) ?? 0, 0), vert: Math.max(num(o.vert) ?? 0, 0), bat: num(o.bat),
+  return { id: o.id, name: str(o.name, 16).trim() || '?', color: okColor(o.color), t: o.t, day: str(o.day, 10), max: Math.min(Math.max(num(o.max) ?? 0, 0), 42), dist: Math.max(num(o.dist) ?? 0, 0), vert: Math.max(num(o.vert) ?? 0, 0), bat: num(o.bat), sim: o.sim === 1,
     rsvp: o.rsvp && okId(o.rsvp.id) && ['ja', 'nee'].includes(o.rsvp.a) ? { id: o.rsvp.id, a: o.rsvp.a } : null,
     lat: pos ? lat : null, lon: pos ? lon : null, pt: num(o.pt), alt: num(o.alt), acc: num(o.acc), spd: Math.min(Math.max(num(o.spd) ?? 0, 0), 42) };
 }
@@ -174,7 +174,7 @@ async function incoming(suffix, payload) {
 }
 function myState() {
   const o = { id: S.me.id, name: S.me.name, color: S.me.color, t: Date.now(), day: today(), max: tr.max, dist: tr.dist, vert: tr.vert, rsvp: S.rsvp, bat: S.bat };
-  if (S.share && S.pos) Object.assign(o, { lat: r5(S.pos.lat), lon: r5(S.pos.lon), alt: S.pos.alt == null ? null : Math.round(S.pos.alt), acc: Math.round(S.pos.acc), spd: tr.speed, pt: S.pos.t });
+  if (S.share && S.pos) Object.assign(o, { lat: r5(S.pos.lat), lon: r5(S.pos.lon), alt: S.pos.alt == null ? null : Math.round(S.pos.alt), acc: Math.round(S.pos.acc), spd: tr.speed, pt: S.pos.t }, S.sim ? { sim: 1 } : {});
   return o;
 }
 function publishMe(force) {
@@ -328,6 +328,7 @@ function renderMembers() {
   $('#member-list').innerHTML = all.map(m => {
     const mine = m.id === S.me.id, r = mine ? null : relTo(m), ok = mine || fresh(m);
     const bits = [mine ? (S.share ? (S.pos ? 'locatie wordt gedeeld' : 'wacht op GPS') : 'locatie delen staat uit') : m.lat == null ? 'deelt geen locatie' : ok ? fmtAgo(posAge(m)) : 'laatst gezien ' + fmtAgo(posAge(m))];
+    if (mine ? S.sim : m.sim && m.lat != null) bits.unshift('🧪 testmodus, niet de echte plek');
     if (!mine && ok && m.spd > 1.5) bits.push(`${kmh(m.spd)} km/u`);
     if (m.bat != null && m.bat <= 20) bits.push(`🔋 ${m.bat}%`);
     const rt = !mine && ok && r && r.d > 150 ? routeLine(routeTo(m)) : '';
@@ -487,7 +488,7 @@ function updateMarkers() {
     if (!mk) { mk = L.marker([m.lat, m.lon], { zIndexOffset: 500 }).addTo(map); markers.set(m.id, mk); }
     mk.setLatLng([m.lat, m.lon]).setIcon(mkIcon(m, fresh(m) ? '' : 'stale'));
     const r = relTo(m);
-    mk.bindPopup(`<b>${esc(m.name)}</b><br>${fresh(m) ? '' : 'laatst gezien '}${fmtAgo(posAge(m))}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
+    mk.bindPopup(`<b>${esc(m.name)}</b><br>${m.sim ? '🧪 testmodus, niet de echte plek<br>' : ''}${fresh(m) ? '' : 'laatst gezien '}${fmtAgo(posAge(m))}${m.alt != null ? ` · ${m.alt} m hoogte` : ''}${r ? `<br>${fmtDist(r.d)} van jou, richting ${r.dir}` : ''}${m.bat != null ? `<br>🔋 ${m.bat}%` : ''}`);
   }
   for (const [id, mk] of markers) if (!ids.has(id)) { mk.remove(); markers.delete(id); }
   if (view === 'alarm' && ids.size + (S.pos ? 1 : 0) > fitted) fitGroup();
@@ -716,7 +717,7 @@ function renderGroup() {
 $('#in-name').onchange = e => { const v = e.target.value.trim(); if (!v) return; S.me.name = v; store.set('me', S.me); publishMe(true); };
 $('#colors').addEventListener('click', e => { const c = e.target.dataset.c; if (!c) return; S.me.color = c; store.set('me', S.me); renderGroup(); publishMe(true); });
 $('#sw-share').onchange = e => { S.share = e.target.checked; store.set('share', S.share); publishMe(true); };
-$('#sw-sim').onchange = e => { S.sim = e.target.checked; store.set('sim', S.sim); S.pos = null; tr.last = null; startGeo(); renderSpeed(); toast(S.sim ? 'Testmodus aan: je skiet nu virtueel' : 'Testmodus uit'); };
+$('#sw-sim').onchange = e => { S.sim = e.target.checked; store.del?.('sim'); S.pos = null; tr.last = null; startGeo(); renderSpeed(); publishMe(true); toast(S.sim ? 'Testmodus aan: de groep ziet een gespeelde plek, tot je de app sluit' : 'Testmodus uit'); };
 // Zonder meldingen hoor je een alarm alleen met de app open op het scherm: dat zeggen we op het openingsscherm.
 function renderNotif() {
   const el = $('#notif'), ok = pushState === 'ok', busy = pushState === '', off = pushState === 'uit';
